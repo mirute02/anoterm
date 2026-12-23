@@ -208,14 +208,43 @@ def find(what: str, timeout: float = 30.0, **query) -> ET.Element:
     return wait_until(what, lambda root: matching(root, **query), timeout)[0]
 
 
+def tap_until(what: str, target, arrived, tries: int = 3, patience: float = 12.0):
+    """Taps what target(tree) finds until arrived(tree) is true, and returns that.
+
+    A tap can be lost: a system dialog may take it, or the screen may not be
+    ready for it yet. So the tap is judged by what it was for.
+    """
+    for attempt in range(tries):
+        deadline = time.time() + patience
+        tapped = False
+        while time.time() < deadline:
+            root = dump()
+            dismiss_system_dialogs(root)
+            result = arrived(root)
+            if result:
+                return result
+            hit = target(root)
+            if hit and not tapped:
+                tap_node(hit[0])
+                tapped = True
+            time.sleep(1.0)
+        log(f"{what}: nothing happened, trying again")
+    dump(save_as=f"missing-{slug(what)}")
+    shot(f"missing-{slug(what)}")
+    raise RuntimeError(f"{what}: the screen did not change")
+
+
 def dismiss_system_dialogs(root: ET.Element | None) -> None:
     """Gets the system's own dialogs out of the way."""
     # A slow emulator sometimes says that something is not responding.
-    if any("isn't responding" in (n.get("text") or "") for n in nodes(root)):
+    for _ in range(5):
+        if not any("isn't responding" in (n.get("text") or "") for n in nodes(root)):
+            break
         for node in matching(root, text="Wait"):
             log("dismissing a 'not responding' dialog")
             tap_node(node)
-            time.sleep(2)
+            time.sleep(3)
+        root = dump()
     # The notification permission, if granting it beforehand did not take.
     for node in nodes(root):
         if (node.get("resource-id") or "").endswith(":id/permission_allow_button"):
@@ -315,7 +344,13 @@ def prepare_device(apk: str, locale: str) -> None:
     # Text is typed as key presses. The emulator has a hardware keyboard, and with
     # one attached Android keeps the on-screen keyboard closed unless told otherwise.
     shell("settings put secure show_ime_with_hard_keyboard 0", check=False)
+    # A freshly booted emulator is slow enough for the launcher to be reported as
+    # not responding, and that dialog lands on top of the app. With this setting
+    # the system restarts such an app without asking. It is read when the
+    # configuration changes, which the next line makes happen.
+    shell("settings put global hide_error_dialogs 1", check=False)
     shell("cmd overlay enable com.android.internal.systemui.navbar.gestural", check=False)
+    time.sleep(12)
 
     # A status bar that looks the same on every run.
     shell("settings put global sysui_demo_allowed 1")
@@ -358,10 +393,14 @@ def host_rows(root: ET.Element | None) -> list[ET.Element]:
 
 
 def add_host(password: str) -> None:
-    add = find("the add button", desc=STR["hosts_add"])
+    find("the add button", desc=STR["hosts_add"], timeout=60)
     dump(save_as="launch")
     shot("debug-launch")
-    tap_node(add)
+    tap_until(
+        "opening the host form",
+        lambda root: matching(root, desc=STR["hosts_add"]),
+        lambda root: field(root, STR["host_label"]),
+    )
     fill("host_label", HOST_LABEL)
     fill("host_address", HOST_ADDRESS)
     fill("host_port", HOST_PORT, clear=6)
@@ -394,8 +433,7 @@ def add_host(password: str) -> None:
     values = [n.get("text") or "" for n in matching(dump(save_as="host-form"), cls=EDIT)]
     log("form: " + " | ".join(values))
     shot("debug-host-form")
-    tap_node(find("the save button", text=STR["host_save"], timeout=10))
-    wait_until("the saved host in the list", host_rows, 25)
+    tap_until("saving the host", lambda root: matching(root, text=STR["host_save"]), host_rows)
 
 
 def attached() -> bool:
@@ -403,11 +441,11 @@ def attached() -> bool:
 
 
 def connect() -> None:
-    rows = wait_until("the saved host in the list", host_rows, 15)
+    wait_until("the saved host in the list", host_rows, 15)
     shot("hosts")
-    tap_node(rows[0])
     failed = STR["conn_failed"].split("%")[0].strip()
-    deadline = time.time() + 90
+    deadline = time.time() + 120
+    tapped_at = 0.0
     while not attached():
         if time.time() > deadline:
             shot("missing-attach")
@@ -415,9 +453,15 @@ def connect() -> None:
             raise RuntimeError("the app never attached to the tmux session")
         root = dump()
         dismiss_system_dialogs(root)
-        if matching(root, text=STR["first_seen_title"]):
+        rows = host_rows(root)
+        if rows and time.time() - tapped_at > 10:
+            tap_node(rows[0])  # again if the list is still there ten seconds later
+            tapped_at = time.time()
+        elif matching(root, text=STR["first_seen_title"]):
             shot("debug-first-connection")
-            tap_node(find("the OK button", text="OK", timeout=5))
+            ok = matching(root, text="OK")
+            if ok:
+                tap_node(ok[0])
         elif failed and matching(root, contains=failed):
             shot("missing-connection")
             dump(save_as="missing-connection")
@@ -646,7 +690,7 @@ def pictures(grid: Grid | None) -> None:
 
 def keep_logcat() -> None:
     text = adb("logcat", "-d", "-t", "3000", check=False).stdout.decode("utf-8", "replace")
-    wanted = [line for line in text.split("\n") if re.search(r"AndroidRuntime|FATAL|anoterm", line, re.I)]
+    wanted = [line for line in text.split("\n") if re.search(r"AndroidRuntime|FATAL|ANR in|anoterm", line, re.I)]
     (OUT / "debug").mkdir(exist_ok=True)
     (OUT / "debug" / "logcat.txt").write_text(scrub("\n".join(wanted[-400:])) + "\n", encoding="utf-8")
 
