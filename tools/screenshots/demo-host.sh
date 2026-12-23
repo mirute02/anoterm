@@ -21,10 +21,32 @@ if [ "$(id -u)" != 0 ]; then
   exit 1
 fi
 
+# What this prints is kept with the run's pictures, so a run that stops here
+# can be understood afterwards.
+say() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
+
 if [ "${DEMO_SKIP_INSTALL:-0}" != 1 ]; then
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq
-  apt-get install -y -qq --no-install-recommends openssh-server tmux python3-matplotlib >/dev/null
+  # A package mirror that stops answering must not hold the run for as long as
+  # the job may take: each call has a time limit and is tried again.
+  apt_get() {
+    timeout 240 apt-get -qq -o Acquire::Retries=2 -o Acquire::http::Timeout=20 \
+      -o Acquire::https::Timeout=20 -o DPkg::Lock::Timeout=60 "$@"
+  }
+  say "refreshing the package lists"
+  apt_get update || apt_get update || say "going on with the package lists that are here"
+  for attempt in 1 2 3; do
+    say "installing the packages, attempt $attempt"
+    if apt_get install -y --no-install-recommends openssh-server tmux python3-matplotlib >/dev/null; then
+      break
+    fi
+    if [ "$attempt" = 3 ]; then
+      echo "demo-host.sh: could not install the packages" >&2
+      exit 1
+    fi
+    timeout 120 dpkg --configure -a || true
+  done
+  say "the packages are in"
 fi
 
 id "$DEMO_USER" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash "$DEMO_USER"
@@ -74,6 +96,7 @@ set -g status-left "[#S] "
 set -g status-right " devbox "
 TMUX
 chown -R "$DEMO_USER:$DEMO_USER" "$HOME_DIR"
+say "the demo user and its files are ready"
 
 # An sshd of its own with a host key of its own, so that nothing of the
 # machine's real one is used or shown.
@@ -98,6 +121,7 @@ if [ -f /run/sshd_demo.pid ] && kill -0 "$(cat /run/sshd_demo.pid)" 2>/dev/null;
   sleep 1
 fi
 /usr/sbin/sshd -f /etc/ssh/sshd_config_demo
+say "sshd is listening on 127.0.0.1:$DEMO_PORT"
 
 # Two sessions, so the window list has more than one thing to show.
 #

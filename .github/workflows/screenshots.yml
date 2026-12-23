@@ -41,7 +41,16 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Set up the throwaway SSH host
-        run: sudo bash tools/screenshots/demo-host.sh "$RUNNER_TEMP/demo-password"
+        # Its output goes into the folder the pictures go into, so it can be
+        # read after a run that stopped here.
+        timeout-minutes: 15
+        run: |
+          mkdir -p build/screenshots/debug
+          status=0
+          sudo bash tools/screenshots/demo-host.sh "$RUNNER_TEMP/demo-password" \
+            > build/screenshots/debug/demo-host.log 2>&1 || status=$?
+          cat build/screenshots/debug/demo-host.log
+          exit "$status"
       - name: Take the pictures
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
