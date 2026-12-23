@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Paints two one-cell blocks at known places and waits. The screenshot script
+# finds them in a screen capture and learns where each character cell is, so it
+# never has to assume a font size or a screen size.
+# Arguments: row and column of each block, counted from 1.
+r1="${1:-4}"; c1="${2:-6}"; r2="${3:-14}"; c2="${4:-26}"
+printf '\033[2J\033[%d;%dH\033[48;5;201m \033[0m' "$r1" "$c1"
+printf '\033[%d;%dH\033[48;5;201m \033[0m\033[1;1H' "$r2" "$c2"
+sleep 600

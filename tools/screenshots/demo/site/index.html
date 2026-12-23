@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shop staging</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0; background: #f6f7f9; color: #14161a; }
+  header { background: #1f2937; color: #fff; padding: 14px 18px; font-weight: 600; }
+  header small { font-weight: 400; opacity: .7; margin-left: 8px; }
+  main { padding: 16px 18px; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 10px; overflow: hidden; }
+  th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #e5e7eb; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .up { color: #15803d; } .down { color: #b45309; }
+  p { color: #4b5563; font-size: 14px; }
+</style>
+<header>Shop <small>staging, served on localhost:5173</small></header>
+<main>
+  <table>
+    <tr><th>Store</th><th class="n">Units</th><th class="n">Change</th></tr>
+    <tr><td>東京 Tokyo</td><td class="n">1,284</td><td class="n up">+12%</td></tr>
+    <tr><td>大阪 Osaka</td><td class="n">967</td><td class="n up">+4%</td></tr>
+    <tr><td>서울 Seoul</td><td class="n">842</td><td class="n down">-3%</td></tr>
+    <tr><td>上海 Shanghai</td><td class="n">731</td><td class="n up">+9%</td></tr>
+  </table>
+  <p>This page is only reachable on the machine that serves it. The phone sees it through the SSH connection.</p>
+</main>
+</html>

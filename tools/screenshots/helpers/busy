@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Demo content for the screenshot run: keeps a window producing output, so the
+# window list has something to mark as new.
+n=0
+while :; do
+  n=$((n + 1))
+  printf '%s  ok  %s_%02d\n' "$(date +%T)" "${2:-test_checkout}" "$n"
+  sleep "${1:-3}"
+done

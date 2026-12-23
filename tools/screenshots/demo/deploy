@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Demo content for the screenshot run: a question with numbered answers, the
+# kind the floating pad answers without opening the keyboard.
+printf 'Deploy 4 changes to staging?\n'
+printf '  1. Yes\n'
+printf '  2. Yes, and stop asking today\n'
+printf '  3. No, show me the diff first\n'
+printf '> '
+IFS= read -r answer
+case "$answer" in
+  1|2) printf 'Deploying...\n'; sleep 1; printf 'Done. 4 changes are live on staging.\n' ;;
+  *)   printf 'Nothing was deployed.\n' ;;
+esac
