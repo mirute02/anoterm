@@ -5,6 +5,15 @@
 **An SSH terminal for Android, built for watching, answering and checking on Claude Code or Codex from your phone.**
 Nothing to install on the machine you connect to: SSH is enough, and tmux is used when it is there.
 
+<p align="center">
+  <img src="docs/images/terminal.png" width="23%" alt="The terminal: tables with Japanese, Korean and Chinese text line up, and a pad with 1, 2, 3 and Esc floats beside a numbered question">
+  <img src="docs/images/image.png" width="23%" alt="A chart, opened by tapping its path in the terminal">
+  <img src="docs/images/page.png" width="23%" alt="A web page open below the terminal, after tapping its URL">
+  <img src="docs/images/windows.png" width="23%" alt="The drawer that lists tmux sessions and their windows">
+</p>
+<p align="center"><sub>From left: the pad that answers a question / an image opened from its path / a page opened from its URL / the tmux window list.<br>
+Taken on an emulator, against a demo host. The figures are made up, and the numbered question is a shell script, not a coding agent.</sub></p>
+
 - **Answer a prompt with your thumb** — a floating pad with 1 / 2 / 3 and Esc sits over the terminal,
   so the keyboard stays closed
 - **Open what was just written** — tap a path on screen to see the image or the file. Tap an `http://` URL

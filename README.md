@@ -5,6 +5,15 @@
 **スマホから Claude Code や Codex を見て、答えて、確かめるための Android 用 SSH ターミナル。**
 接続先に専用のソフトは要らない。SSH で繋がれば使え、tmux があればその機能も使える。
 
+<p align="center">
+  <img src="docs/images/terminal.png" width="23%" alt="端末の画面。日本語・韓国語・中国語の入った表が揃って表示され、番号つきの質問の横に 1・2・3 と Esc のパッドが浮かんでいる">
+  <img src="docs/images/image.png" width="23%" alt="端末に出たパスを押して開いたグラフ">
+  <img src="docs/images/page.png" width="23%" alt="端末に出た URL を押して、端末の下に開いたページ">
+  <img src="docs/images/windows.png" width="23%" alt="tmux のセッションとウィンドウが並ぶ抽斗">
+</p>
+<p align="center"><sub>左から、質問に答えるパッド / パスを押して開いた画像 / URL を押して開いたページ / tmux のウィンドウ一覧。<br>
+エミュレータで撮影。接続先は撮影用に立てたデモのサーバーで、数字は架空。番号つきの質問はシェルスクリプトで、AI エージェントの出力ではない。</sub></p>
+
 - **承認に親指で答える** — キーボードを閉じたまま押せる 1 / 2 / 3 と Esc のパッドが、端末の上に浮かぶ
 - **書き出された物をその場で開く** — 端末に出たパスを押すと画像や文書が開く。`http://` の URL を押すと
   隣にページが開き、`localhost` の開発サーバーもこの SSH 接続の中を通して見られる

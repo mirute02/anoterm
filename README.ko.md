@@ -5,6 +5,15 @@
 **휴대폰에서 Claude Code나 Codex를 지켜보고, 답하고, 확인하기 위한 Android용 SSH 터미널.**
 접속하는 서버에 따로 설치할 것은 없습니다. SSH로 연결되면 쓸 수 있고, tmux가 있으면 그 기능도 쓸 수 있습니다.
 
+<p align="center">
+  <img src="docs/images/terminal.png" width="23%" alt="터미널 화면. 일본어·한국어·중국어가 섞인 표가 줄이 맞게 표시되고, 번호가 붙은 질문 옆에 1·2·3과 Esc 패드가 떠 있음">
+  <img src="docs/images/image.png" width="23%" alt="터미널에 나온 경로를 눌러 연 그래프">
+  <img src="docs/images/page.png" width="23%" alt="터미널에 나온 URL을 눌러 터미널 아래에 연 페이지">
+  <img src="docs/images/windows.png" width="23%" alt="tmux 세션과 창이 늘어선 서랍">
+</p>
+<p align="center"><sub>왼쪽부터: 질문에 답하는 패드 / 경로를 눌러 연 이미지 / URL을 눌러 연 페이지 / tmux 창 목록.<br>
+에뮬레이터에서 데모 서버에 접속해 찍었고, 숫자는 지어낸 것입니다. 번호가 붙은 질문은 셸 스크립트이며, AI 코딩 에이전트의 출력이 아닙니다.</sub></p>
+
 - **확인 프롬프트에 엄지로 답하기** — 키보드를 닫은 채 누를 수 있는 1 / 2 / 3 과 Esc 패드가 터미널 위에 떠 있습니다
 - **방금 만들어진 것을 그 자리에서 열기** — 터미널에 나온 경로를 누르면 이미지나 문서가 열립니다.
   `http://` URL을 누르면 터미널 옆에 페이지가 열리고, 통신은 이 SSH 연결 안을 지나므로

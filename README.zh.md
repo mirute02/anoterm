@@ -5,6 +5,15 @@
 **为了在手机上查看、回应、确认 Claude Code 和 Codex 而做的 Android SSH 终端。**
 所连接的主机上不需要安装任何专用软件：能用 SSH 连上就能用，有 tmux 的话还能用上 tmux 的功能。
 
+<p align="center">
+  <img src="docs/images/terminal.png" width="23%" alt="终端画面：含日文、韩文、中文的表格对得整齐，带编号的提问旁边浮着 1、2、3 和 Esc 的应答板">
+  <img src="docs/images/image.png" width="23%" alt="点一下终端里的路径后打开的图表">
+  <img src="docs/images/page.png" width="23%" alt="点一下终端里的 URL 后，在终端下方打开的页面">
+  <img src="docs/images/windows.png" width="23%" alt="列出 tmux 会话和窗口的抽屉">
+</p>
+<p align="center"><sub>从左到右：回答提问的应答板 / 点路径打开的图片 / 点 URL 打开的页面 / tmux 窗口列表。<br>
+截图取自模拟器，连接的是为截图搭建的演示主机，数字是虚构的。带编号的提问是一段 shell 脚本，不是 AI 编程助手的输出。</sub></p>
+
 - **用拇指回答确认提示** — 收起键盘时，1 / 2 / 3 和 Esc 的应答板浮在终端之上
 - **当场打开刚写出的东西** — 点一下终端里的路径，就能看图片或文档。点开 `http://` 的 URL，
   页面会在终端旁边打开，流量走这条 SSH 连接，只监听 `localhost` 的开发服务器也能看
