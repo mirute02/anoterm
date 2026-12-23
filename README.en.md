@@ -2,9 +2,21 @@
 
 [日本語](README.md) | **English** | [简体中文](README.zh.md) | [한국어](README.ko.md)
 
-An SSH client and terminal emulator for Android. Kotlin + Jetpack Compose.
+**An SSH terminal for Android, built for watching, answering and checking on Claude Code or Codex from your phone.**
+Nothing to install on the machine you connect to: SSH is enough, and tmux is used when it is there.
 
-Its reason for existing is **rendering full-width characters at the right
+- **Answer a prompt with your thumb** — a floating pad with 1 / 2 / 3 and Esc sits over the terminal,
+  so the keyboard stays closed
+- **Open what was just written** — tap a path on screen to see the image or the file. Tap an `http://` URL
+  and the page opens beside the terminal, through this SSH connection, so a dev server bound to
+  `localhost` is reachable too
+- **Every tmux window in one drawer** — every window on every open connection, one tap away.
+  No prefix key is ever sent
+- **CJK text stays aligned** — character widths and UTF-8 decoding are implemented here rather than delegated
+
+[**Download the APK**](https://github.com/mirute02/anoterm/releases/latest) · Android 7.0 or later · MIT · Kotlin + Jetpack Compose
+
+It also exists for **rendering full-width characters at the right
 width**. Terminal apps on Android routinely misplace the cursor once CJK text
 appears, and the display falls apart from there. Character width resolution and
 UTF-8 decoding are implemented here rather than delegated, which is why.
@@ -128,7 +140,7 @@ Terminal output is unaffected either way: that comes from the remote host.
 
 ### From the APK
 
-Download `app-release.apk` from
+Download `anoterm-X.Y.Z.apk` (X.Y.Z is the version) from
 [Releases](https://github.com/mirute02/anoterm/releases) in the browser on your
 Android device and tap it — from the notification or a file manager. No PC and
 no adb needed.

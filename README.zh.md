@@ -2,9 +2,18 @@
 
 [日本語](README.md) | [English](README.en.md) | **简体中文** | [한국어](README.ko.md)
 
-Android 上的 SSH 客户端与终端模拟器。Kotlin + Jetpack Compose。
+**为了在手机上查看、回应、确认 Claude Code 和 Codex 而做的 Android SSH 终端。**
+所连接的主机上不需要安装任何专用软件：能用 SSH 连上就能用，有 tmux 的话还能用上 tmux 的功能。
 
-它存在的理由是**把全角字符按正确的宽度画出来**。Android 上的终端应用一旦遇到
+- **用拇指回答确认提示** — 收起键盘时，1 / 2 / 3 和 Esc 的应答板浮在终端之上
+- **当场打开刚写出的东西** — 点一下终端里的路径，就能看图片或文档。点开 `http://` 的 URL，
+  页面会在终端旁边打开，流量走这条 SSH 连接，只监听 `localhost` 的开发服务器也能看
+- **tmux 窗口集中在一处** — 所有连接的所有窗口排在一个抽屉里，一次点到。完全不发送 prefix 键
+- **全角字符不错位** — 字符宽度的判定和 UTF-8 的解码都在本项目内自行实现
+
+[**下载 APK**](https://github.com/mirute02/anoterm/releases/latest) · Android 7.0 及以上 · MIT 许可 · Kotlin + Jetpack Compose
+
+它同样看重**把全角字符按正确的宽度画出来**。Android 上的终端应用一旦遇到
 中日韩文字，光标位置就会错位，显示随之崩坏。字符宽度的判定和 UTF-8 的解码都在
 本项目内自行实现，原因就在这里。
 
