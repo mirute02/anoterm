@@ -348,6 +348,10 @@ def prepare_device(apk: str, locale: str) -> None:
     # the system restarts such an app without asking. It is read when the
     # configuration changes, which the next line makes happen.
     shell("settings put global hide_error_dialogs 1", check=False)
+    # The app is dark whatever the system is set to, but the clock and the icons
+    # in the status bar follow the system: with the system light they are drawn
+    # dark, on the app's dark bar. With the system dark they can be seen.
+    shell("cmd uimode night yes", check=False)
     shell("cmd overlay enable com.android.internal.systemui.navbar.gestural", check=False)
     time.sleep(12)
 

@@ -20,6 +20,9 @@ someone's own phone, with their own hosts on it.
 The result is the run's `screenshots` artifact. Its `readme/` folder holds the
 files for `docs/images/`; the rest is there to debug a run that went wrong.
 
+The emulator's system theme is set to dark. The app is dark either way, but
+the clock and the icons in the status bar follow the system.
+
 ## What the pictures show
 
 Demo content. The table, the chart, the note and the page come from `demo/`,
@@ -42,6 +45,12 @@ copy `readme/*.png` over `docs/images/`.
 
 Look at every picture before committing it. A picture cannot be taken back out
 of a repository's history.
+
+On a branch whose name starts with `claude/`, a push that changes these files
+or the workflow starts a run as well, and a second job copies the result to the
+branch `claude/screenshots-scratch`, replacing what was there. That is for a
+session that can push to the repository but cannot download an artifact: it
+fetches that branch instead. Delete the branch once the pictures are in.
 
 ## When the app changes
 

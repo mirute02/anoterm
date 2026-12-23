@@ -65,9 +65,10 @@ def main() -> None:
     out = Path("out")
     out.mkdir(exist_ok=True)
     chart(out / "sales.png")
-    print(" chart out/sales.png")
-    print(" notes notes/plan.md")
-    print(" page  http://localhost:5173/")
+    # Short labels: with the page pane open the pad sits beside these lines.
+    print(" img out/sales.png")
+    print(" doc notes/plan.md")
+    print(" web http://localhost:5173")
 
 
 if __name__ == "__main__":
