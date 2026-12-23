@@ -16,6 +16,9 @@ build/
 *.apk
 *.aab
 
+# Python (tools/)
+__pycache__/
+
 # Local config
 local.properties
 

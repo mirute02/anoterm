@@ -52,7 +52,11 @@ jobs:
           cores: 3
           ram-size: 4096M
           disable-animations: true
+          enable-hw-keyboard: true
           script: python3 tools/screenshots/shoot.py "$RUNNER_TEMP/demo-password" build/screenshots
+      - name: Prepare the pictures for the READMEs
+        if: always()
+        run: /usr/bin/python3 tools/screenshots/prepare.py build/screenshots build/screenshots/readme
       - name: Keep the pictures
         if: always()
         uses: actions/upload-artifact@v4

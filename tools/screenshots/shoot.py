@@ -249,18 +249,42 @@ def type_text(text: str) -> None:
     shell(f"input text {text}")
 
 
-def edit_fields(root: ET.Element | None) -> list[ET.Element]:
-    return sorted(matching(root, cls=EDIT), key=lambda n: (bounds(n)[1], bounds(n)[0]))
+def keyboard_shown() -> bool:
+    return "mInputShown=true" in shell("dumpsys input_method", check=False)
 
 
-def fill_field(index: int, text: str, clear: int = 0, secret: bool = False) -> None:
-    """Types into the index-th text field of the screen, top to bottom."""
+def hide_keyboard() -> None:
+    """The on-screen keyboard covers whatever is below the field being typed into.
+
+    The emulator is started with a hardware keyboard, so it should never open.
+    This is for the day it does: Back closes it, and is only sent while it is open,
+    because Back with the keyboard closed would leave the screen.
+    """
+    for _ in range(2):
+        if not keyboard_shown():
+            return
+        log("closing the on-screen keyboard")
+        key(KEY_BACK)
+        time.sleep(1.0)
+
+
+def field(root: ET.Element | None, label: str) -> list[ET.Element]:
+    """The text field that carries this label."""
+    return [
+        node
+        for node in matching(root, cls=EDIT)
+        if any(inner.get("text") == label for inner in node.iter("node") if inner is not node)
+    ]
+
+
+def fill(label_key: str, text: str, clear: int = 0, secret: bool = False) -> None:
+    """Types into the text field with this label."""
+    label = STR[label_key]
     shown = None
     for attempt in range(2):
-        fields = edit_fields(dump())
-        if len(fields) <= index:
-            raise RuntimeError(f"text field {index} is not on screen ({len(fields)} fields)")
-        tap_node(fields[index])
+        hide_keyboard()
+        node = wait_until(f"the field {label}", lambda root: field(root, label), 15)[0]
+        tap_node(node)
         time.sleep(0.6)
         if clear or attempt:
             key(KEY_MOVE_END)
@@ -269,11 +293,12 @@ def fill_field(index: int, text: str, clear: int = 0, secret: bool = False) -> N
         time.sleep(0.4)
         if secret:
             return
-        after = edit_fields(dump())
-        shown = after[index].get("text") if len(after) > index else None
+        hide_keyboard()
+        after = field(dump(), label)
+        shown = after[0].get("text") if after else None
         if shown == text:
             return
-    log(f"field {index} shows {shown!r} after typing {text!r}")
+    log(f"the field {label} shows {shown!r} after typing {text!r}")
 
 
 # ------------------------------------------------------------- the device
@@ -287,10 +312,9 @@ def prepare_device(apk: str, locale: str) -> None:
         SCREEN = (int(size.group(1)), int(size.group(2)))
     log(f"device: Android {shell('getprop ro.build.version.release').strip()}, {SCREEN[0]}x{SCREEN[1]}")
 
-    # Text is typed as key presses, so the on-screen keyboard is not needed, and
-    # when it opens it covers the fields below the one being typed into.
-    for ime in shell("ime list -s").split():
-        shell(f"ime disable {ime}", check=False)
+    # Text is typed as key presses. The emulator has a hardware keyboard, and with
+    # one attached Android keeps the on-screen keyboard closed unless told otherwise.
+    shell("settings put secure show_ime_with_hard_keyboard 0", check=False)
     shell("cmd overlay enable com.android.internal.systemui.navbar.gestural", check=False)
 
     # A status bar that looks the same on every run.
@@ -338,39 +362,39 @@ def add_host(password: str) -> None:
     dump(save_as="launch")
     shot("debug-launch")
     tap_node(add)
-    wait_until("the host form", lambda root: len(edit_fields(root)) >= 5, 20)
-    fill_field(0, HOST_LABEL)
-    fill_field(1, HOST_ADDRESS)
-    fill_field(2, HOST_PORT, clear=6)
-    fill_field(3, HOST_USER)
-    fill_field(4, password, secret=True)
+    fill("host_label", HOST_LABEL)
+    fill("host_address", HOST_ADDRESS)
+    fill("host_port", HOST_PORT, clear=6)
+    fill("host_user", HOST_USER)
+    fill("host_password", password, secret=True)
 
-    # tmux: attach on connect, to the session the demo host prepared.
+    # tmux: attach on connect, to the session the demo host prepared. The switch is
+    # the checkable thing on the line of its label; the two chips above are checkable too.
     for _ in range(2):
+        hide_keyboard()
         root = dump()
-        if len(edit_fields(root)) >= 6:
+        if field(root, STR["host_tmux_session"]):
             break
-        switches = [n for n in nodes(root) if n.get("checkable") == "true"]
         label = matching(root, text=STR["host_use_tmux"])
-        if label:
-            top, bottom = bounds(label[0])[1], bounds(label[0])[3]
-            same_row = [n for n in switches if bounds(n)[1] < bottom and bounds(n)[3] > top]
-            switches = same_row or switches
+        if not label:
+            raise RuntimeError("the tmux switch is not on screen")
+        top, bottom = bounds(label[0])[1], bounds(label[0])[3]
+        switches = [
+            n
+            for n in nodes(root)
+            if n.get("checkable") == "true" and bounds(n)[1] < bottom and bounds(n)[3] > top
+        ]
         if not switches:
-            raise RuntimeError("no switch on the host form")
+            raise RuntimeError("no switch on the line of the tmux label")
         tap_node(switches[-1])
         time.sleep(1)
-    fill_field(5, SESSION, clear=12)
+    fill("host_tmux_session", SESSION, clear=12)
 
-    values = [n.get("text") or "" for n in edit_fields(dump(save_as="host-form"))]
+    hide_keyboard()
+    values = [n.get("text") or "" for n in matching(dump(save_as="host-form"), cls=EDIT)]
     log("form: " + " | ".join(values))
     shot("debug-host-form")
-    try:
-        save = find("the save button", text=STR["host_save"], timeout=6)
-    except RuntimeError:
-        shell(f"input swipe {SCREEN[0] // 2} {SCREEN[1] * 2 // 3} {SCREEN[0] // 2} {SCREEN[1] // 3} 300")
-        save = find("the save button", text=STR["host_save"], timeout=10)
-    tap_node(save)
+    tap_node(find("the save button", text=STR["host_save"], timeout=10))
     wait_until("the saved host in the list", host_rows, 25)
 
 
@@ -402,6 +426,8 @@ def connect() -> None:
     time.sleep(4)
     size = tmux("display-message", "-p", "-t", PANE, "#{window_width}x#{window_height}").strip()
     log(f"attached: the terminal is {size}")
+    dump(save_as="attached")
+    shot("debug-attached")
 
 
 # ---------------------------------------------------- the character grid
