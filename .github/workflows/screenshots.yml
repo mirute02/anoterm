@@ -34,7 +34,16 @@ jobs:
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
       - name: Assemble debug
-        run: ./gradlew assembleDebug --stacktrace
+        shell: bash
+        run: |
+          # When the build fails, the end of its output is kept with the
+          # pictures, for a session that can read those but not this log.
+          ./gradlew assembleDebug --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle.log" || {
+            status=$?
+            mkdir -p build/screenshots/debug
+            tail -n 1500 "$RUNNER_TEMP/gradle.log" > build/screenshots/debug/gradle-failure.log
+            exit "$status"
+          }
       - name: Let the emulator use hardware virtualisation
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
