@@ -54,18 +54,20 @@ def chart(path: Path) -> None:
 
 
 def main() -> None:
-    rule = " " + "─" * 32
-    print(f" {pad('Store', 16)}{'Units':>7}{'Change':>9}")
+    # 27 columns wide: the pad that floats over the terminal starts at the 28th
+    # on the screen the pictures are taken on.
+    rule = " " + "─" * 26
+    print(f" {pad('Store', 13)}{'Units':>6}{'Change':>7}")
     print(rule)
     for native, name, units, change in ROWS:
-        print(f" {pad(native + '  ' + name, 16)}{units:>7,}{change:>+8d}%")
+        print(f" {pad(native + ' ' + name, 13)}{units:>6,}{change:>+6d}%")
     print(rule)
     out = Path("out")
     out.mkdir(exist_ok=True)
     chart(out / "sales.png")
-    print(" chart    out/sales.png")
-    print(" notes    notes/plan.md")
-    print(" preview  http://localhost:5173/")
+    print(" chart out/sales.png")
+    print(" notes notes/plan.md")
+    print(" page  http://localhost:5173/")
 
 
 if __name__ == "__main__":

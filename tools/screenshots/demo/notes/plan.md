@@ -1,5 +1,4 @@
 # Staging rollout
-
 1. Run the report, compare with last month.
 2. Check the chart on the phone.
 3. Deploy to staging, then read the page.

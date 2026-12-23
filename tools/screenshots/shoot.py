@@ -74,7 +74,10 @@ def log(message: str) -> None:
 
 
 def run(cmd: list[str], data: bytes | None = None, timeout: int = 120, check: bool = True):
-    result = subprocess.run(cmd, input=data, capture_output=True, timeout=timeout)
+    try:
+        result = subprocess.run(cmd, input=data, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(scrub(f"{' '.join(cmd[:6])} ... did not finish in {timeout}s")) from None
     if check and result.returncode != 0:
         tail = result.stderr.decode("utf-8", "replace").strip()[-400:]
         raise RuntimeError(scrub(f"{' '.join(cmd[:3])} ... exited {result.returncode}: {tail}"))
@@ -91,7 +94,7 @@ def shell(command: str, check: bool = True, timeout: int = 60) -> str:
 
 def tmux(*args: str, check: bool = True) -> str:
     """Runs tmux on this machine as the demo user: the far end of the connection."""
-    result = run(["sudo", "-u", HOST_USER, "tmux", *args], check=check)
+    result = run(["sudo", "-u", HOST_USER, "-H", "tmux", *args], timeout=20, check=check)
     return result.stdout.decode("utf-8", "replace")
 
 
@@ -285,9 +288,8 @@ def keyboard_shown() -> bool:
 def hide_keyboard() -> None:
     """The on-screen keyboard covers whatever is below the field being typed into.
 
-    The emulator is started with a hardware keyboard, so it should never open.
-    This is for the day it does: Back closes it, and is only sent while it is open,
-    because Back with the keyboard closed would leave the screen.
+    Back closes it, and is only sent while it is open: with the keyboard closed,
+    Back would leave the screen.
     """
     for _ in range(2):
         if not keyboard_shown():
@@ -341,9 +343,6 @@ def prepare_device(apk: str, locale: str) -> None:
         SCREEN = (int(size.group(1)), int(size.group(2)))
     log(f"device: Android {shell('getprop ro.build.version.release').strip()}, {SCREEN[0]}x{SCREEN[1]}")
 
-    # Text is typed as key presses. The emulator has a hardware keyboard, and with
-    # one attached Android keeps the on-screen keyboard closed unless told otherwise.
-    shell("settings put secure show_ime_with_hard_keyboard 0", check=False)
     # A freshly booted emulator is slow enough for the launcher to be reported as
     # not responding, and that dialog lands on top of the app. With this setting
     # the system restarts such an app without asking. It is read when the
@@ -513,6 +512,10 @@ def find_markers(width: int, height: int, pixels: bytes) -> list[tuple[int, int,
 
 def calibrate() -> Grid:
     r1, c1, r2, c2 = MARKS
+    # Keys sent to a pane that is showing a message or its history are read as
+    # commands for that view, not typed. Leave it first; this fails when there is
+    # nothing to leave.
+    tmux("send-keys", "-t", PANE, "-X", "cancel", check=False)
     tmux("send-keys", "-t", PANE, f"~/.demo/calibrate {r1} {c1} {r2} {c2}", "Enter")
     time.sleep(3)
     shot("debug-calibration")
@@ -623,8 +626,14 @@ def pictures(grid: Grid | None) -> None:
         tmux("send-keys", "-t", PANE, command, "Enter")
         time.sleep(0.7)
     wait_for_pane("http://localhost:5173")
+    time.sleep(1)
     tmux("send-keys", "-t", PANE, "./deploy", "Enter")
     wait_for_pane("3. No")
+    # The bar above the terminal lists the windows once the app has asked for them.
+    try:
+        wait_until("the window bar", lambda root: matching(root, contains="server"), 25)
+    except RuntimeError as error:
+        log(f"going on without it: {error}")
     time.sleep(2)
     (OUT / "debug").mkdir(exist_ok=True)
     (OUT / "debug" / "pane.txt").write_text(pane_text(), encoding="utf-8")
@@ -666,7 +675,7 @@ def pictures(grid: Grid | None) -> None:
         if not ones:
             raise RuntimeError("the floating pad's 1 is not in the tree")
         tap_node(ones[-1])
-        wait_for_pane("live on staging", timeout=20)
+        wait_for_pane("Live on staging", timeout=20)
         time.sleep(1)
         shot("answered")
 

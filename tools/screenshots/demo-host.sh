@@ -100,9 +100,18 @@ fi
 /usr/sbin/sshd -f /etc/ssh/sshd_config_demo
 
 # Two sessions, so the window list has more than one thing to show.
-sudo -u "$DEMO_USER" -H bash -l <<'SESSIONS'
+#
+# Started with an environment of their own. What this script was started with
+# (on a build machine, the runner's own variables) must not reach the demo
+# user's shells, where a picture could show it. tmux would also look for its
+# configuration where XDG_CONFIG_HOME points, in a home it may not read, and
+# open the first window on the error.
+sudo -u "$DEMO_USER" -H env -i HOME="$HOME_DIR" USER="$DEMO_USER" LOGNAME="$DEMO_USER" \
+  SHELL=/bin/bash LANG=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+  bash -l <<'SESSIONS'
 set -euo pipefail
-cd ~/shop
+cd "$HOME"
+cd shop
 if tmux kill-server 2>/dev/null; then sleep 1; fi   # a server from an earlier run
 tmux -u new-session -d -s work -n shop -x 48 -y 36 -c "$HOME/shop"
 tmux new-window -d -t work: -n server -c "$HOME/shop" \
