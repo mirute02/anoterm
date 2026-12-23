@@ -1,0 +1,110 @@
+name: Screenshots
+
+# Takes the pictures the READMEs show: builds the debug APK, starts an emulator,
+# sets up a throwaway SSH host on the same machine, connects the app to it and
+# saves what the screen shows. The scripts are in tools/screenshots.
+#
+# Runs when asked for (Actions, Screenshots, Run workflow) and by itself when
+# the screenshot tooling changes on a claude/ branch.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths:
+      - ".github/workflows/screenshots.yml"
+      - "tools/screenshots/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shoot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Assemble debug
+        shell: bash
+        run: |
+          # When the build fails, the end of its output is kept with the
+          # pictures, for a session that can read those but not this log.
+          ./gradlew assembleDebug --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle.log" || {
+            status=$?
+            mkdir -p build/screenshots/debug
+            tail -n 1500 "$RUNNER_TEMP/gradle.log" > build/screenshots/debug/gradle-failure.log
+            exit "$status"
+          }
+      - name: Let the emulator use hardware virtualisation
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Set up the throwaway SSH host
+        # Its output goes into the folder the pictures go into, so it can be
+        # read after a run that stopped here.
+        timeout-minutes: 15
+        run: |
+          mkdir -p build/screenshots/debug
+          status=0
+          sudo bash tools/screenshots/demo-host.sh "$RUNNER_TEMP/demo-password" \
+            > build/screenshots/debug/demo-host.log 2>&1 || status=$?
+          cat build/screenshots/debug/demo-host.log
+          exit "$status"
+      - name: Take the pictures
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_7
+          cores: 3
+          ram-size: 4096M
+          disable-animations: true
+          script: python3 tools/screenshots/shoot.py "$RUNNER_TEMP/demo-password" build/screenshots
+      - name: Prepare the pictures for the READMEs
+        if: always()
+        run: /usr/bin/python3 tools/screenshots/prepare.py build/screenshots build/screenshots/readme
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: build/screenshots
+          if-no-files-found: warn
+
+  hand-over:
+    # A session that cannot download build artifacts reads the pictures from a
+    # scratch branch instead. Only for claude/ branches: a run on main stops at
+    # the artifact, and this job, the only one that may write, is skipped.
+    needs: shoot
+    if: ${{ !cancelled() && startsWith(github.ref_name, 'claude/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: screenshots
+          path: out
+      - name: Push them to the scratch branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          git init -q -b scratch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Screenshots from run $GITHUB_RUN_ID, built from $GITHUB_SHA"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" scratch:refs/heads/claude/screenshots-scratch

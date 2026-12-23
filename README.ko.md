@@ -2,9 +2,29 @@
 
 [日本語](README.md) | [English](README.en.md) | [简体中文](README.zh.md) | **한국어**
 
-Android용 SSH 클라이언트 겸 터미널 에뮬레이터. Kotlin + Jetpack Compose.
+**휴대폰에서 Claude Code나 Codex를 지켜보고, 답하고, 확인하기 위한 Android용 SSH 터미널.**
+접속하는 서버에 따로 설치할 것은 없습니다. SSH로 연결되면 쓸 수 있고, tmux가 있으면 그 기능도 쓸 수 있습니다.
 
-이 프로젝트가 존재하는 이유는 **전각 문자를 올바른 너비로 그리는 것**입니다. Android의
+<p align="center">
+  <img src="docs/images/terminal.png" width="23%" alt="터미널 화면. 일본어·한국어·중국어가 섞인 표가 줄이 맞게 표시되고, 번호가 붙은 질문 옆에 1·2·3과 Esc 패드가 떠 있음">
+  <img src="docs/images/image.png" width="23%" alt="터미널에 나온 경로를 눌러 연 그래프">
+  <img src="docs/images/page.png" width="23%" alt="터미널에 나온 URL을 눌러 터미널 아래에 연 페이지">
+  <img src="docs/images/windows.png" width="23%" alt="tmux 세션과 창이 늘어선 서랍">
+</p>
+<p align="center"><sub>왼쪽부터: 질문에 답하는 패드 / 경로를 눌러 연 이미지 / URL을 눌러 연 페이지 / tmux 창 목록.<br>
+에뮬레이터에서 데모 서버에 접속해 찍었고, 숫자는 지어낸 것입니다. 번호가 붙은 질문은 셸 스크립트이며, AI 코딩 에이전트의 출력이 아닙니다.</sub></p>
+
+- **확인 프롬프트에 엄지로 답하기** — 키보드를 닫은 채 누를 수 있는 1 / 2 / 3 과 Esc 패드가 터미널 위에 떠 있습니다
+- **방금 만들어진 것을 그 자리에서 열기** — 터미널에 나온 경로를 누르면 이미지나 문서가 열립니다.
+  `http://` URL을 누르면 터미널 옆에 페이지가 열리고, 통신은 이 SSH 연결 안을 지나므로
+  `localhost`에만 열어둔 개발 서버도 볼 수 있습니다
+- **tmux 창을 한곳에** — 열려 있는 모든 연결의 모든 창이 서랍 하나에 늘어서고, 한 번에 갈 수 있습니다.
+  prefix 키는 보내지 않습니다
+- **전각 문자가 어긋나지 않음** — 문자 너비 판정과 UTF-8 디코딩을 직접 구현했습니다
+
+[**APK 내려받기**](https://github.com/mirute02/anoterm/releases/latest) · Android 7.0 이상 · MIT 라이선스 · Kotlin + Jetpack Compose
+
+**전각 문자를 올바른 너비로 그리는 것**도 이 프로젝트가 공들이는 부분입니다. Android의
 터미널 앱은 한중일 문자가 나오는 순간 커서 위치가 어긋나고, 거기서부터 화면이 무너집니다.
 문자 너비 판정과 UTF-8 디코딩을 다른 것에 맡기지 않고 직접 구현한 이유가 그것입니다.
 

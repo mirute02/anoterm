@@ -2,9 +2,28 @@
 
 **日本語** | [English](README.en.md) | [简体中文](README.zh.md) | [한국어](README.ko.md)
 
-Android 向けの SSH クライアント / ターミナルエミュレータ。Kotlin + Jetpack Compose。
+**スマホから Claude Code や Codex を見て、答えて、確かめるための Android 用 SSH ターミナル。**
+接続先に専用のソフトは要らない。SSH で繋がれば使え、tmux があればその機能も使える。
 
-日本語・中国語を含む**全角文字を正しい幅で描画する**ことを主眼にしている。Android の
+<p align="center">
+  <img src="docs/images/terminal.png" width="23%" alt="端末の画面。日本語・韓国語・中国語の入った表が揃って表示され、番号つきの質問の横に 1・2・3 と Esc のパッドが浮かんでいる">
+  <img src="docs/images/image.png" width="23%" alt="端末に出たパスを押して開いたグラフ">
+  <img src="docs/images/page.png" width="23%" alt="端末に出た URL を押して、端末の下に開いたページ">
+  <img src="docs/images/windows.png" width="23%" alt="tmux のセッションとウィンドウが並ぶ抽斗">
+</p>
+<p align="center"><sub>左から、質問に答えるパッド / パスを押して開いた画像 / URL を押して開いたページ / tmux のウィンドウ一覧。<br>
+エミュレータで撮影。接続先は撮影用に立てたデモのサーバーで、数字は架空。番号つきの質問はシェルスクリプトで、AI エージェントの出力ではない。</sub></p>
+
+- **承認に親指で答える** — キーボードを閉じたまま押せる 1 / 2 / 3 と Esc のパッドが、端末の上に浮かぶ
+- **書き出された物をその場で開く** — 端末に出たパスを押すと画像や文書が開く。`http://` の URL を押すと
+  隣にページが開き、`localhost` の開発サーバーもこの SSH 接続の中を通して見られる
+- **tmux のウィンドウを 1 か所に** — 開いている全接続の全ウィンドウが 1 つの抽斗に並び、1 タップで飛べる。
+  prefix キーは送らない
+- **全角が崩れない** — 文字幅の計算と UTF-8 のデコードを自前で実装している
+
+[**APK をダウンロード**](https://github.com/mirute02/anoterm/releases/latest) · Android 7.0 以上 · MIT ライセンス · Kotlin + Jetpack Compose
+
+日本語・中国語を含む**全角文字を正しい幅で描画する**ことにも力を入れている。Android の
 ターミナルアプリで CJK を扱うと、カーソル位置がずれて表示が崩れることが多い。
 文字幅の計算と UTF-8 のデコードを自前で実装しているのはそのため。
 
@@ -115,8 +134,8 @@ Android 向けの SSH クライアント / ターミナルエミュレータ。K
 
 ### APK を入れる（推奨）
 
-[Releases](https://github.com/mirute02/anoterm/releases) から `app-release.apk` を
-Android 端末のブラウザでダウンロードし、通知またはファイルアプリからタップする。
+[Releases](https://github.com/mirute02/anoterm/releases) から `anoterm-X.Y.Z.apk`
+（X.Y.Z は版番号）を Android 端末のブラウザでダウンロードし、通知またはファイルアプリからタップする。
 PC も adb も要らない。
 
 初回は「提供元不明のアプリ」の許可を求められる。Android 8.0 以降はアプリ単位の
