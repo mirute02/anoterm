@@ -20,8 +20,8 @@ from pathlib import Path
 
 from PIL import Image
 
-# The captures the READMEs use. The others are there to debug a run.
-NAMES = ("terminal", "image", "document", "page", "windows", "answered")
+# The captures the READMEs use. The others are there to check a run.
+NAMES = ("terminal", "image", "page", "windows")
 BARE = {b"IHDR", b"PLTE", b"IDAT", b"IEND"}
 
 
