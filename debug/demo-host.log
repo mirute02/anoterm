@@ -1,0 +1,24 @@
+03:09:00 refreshing the package lists
+03:09:04 installing the packages, attempt 1
+
+Running kernel seems to be up-to-date.
+
+Restarting services...
+
+Service restarts being deferred:
+ systemctl restart hosted-compute-agent.service
+
+No containers need to be restarted.
+
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+03:09:21 the packages are in
+03:09:53 the demo user and its files are ready
+03:09:53 sshd is listening on 127.0.0.1:2222
+infra:0 logs
+infra:1 shell
+work:0 shop
+work:1 server
+work:2 tests
+demo host ready: dev@127.0.0.1:2222 (from the emulator: 10.0.2.2:2222)

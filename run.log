@@ -1,0 +1,32 @@
+03:11:38 device: Android 16, 1080x2400
+03:11:59 prefs: <?xml version='1.0' encoding='utf-8' standalone='yes' ?> <map> <boolean name="secure_screen" value="false" /> </map>
+03:12:12 saved debug-launch.png (45259 bytes)
+03:12:25 closing the on-screen keyboard
+03:12:34 closing the on-screen keyboard
+03:12:50 closing the on-screen keyboard
+03:12:59 closing the on-screen keyboard
+03:13:06 closing the on-screen keyboard
+03:13:18 closing the on-screen keyboard
+03:13:24 form: devbox | 10.0.2.2 | 2222 | dev | •••••••••••••••• | work
+03:13:24 saved debug-host-form.png (91848 bytes)
+03:13:31 saved hosts.png (51335 bytes)
+03:13:37 saved debug-first-connection.png (153268 bytes)
+03:13:45 attached: the terminal is 49x32
+03:13:47 saved debug-attached.png (82177 bytes)
+03:13:51 saved debug-calibration.png (73165 bytes)
+03:13:51 grid: cells of 22.00 x 55.80 px from 0.0, 430.6; a marker measured 22 x 55 px
+03:14:02 saved terminal.png (282373 bytes)
+03:14:04 tap 'out/sales.png': row 22, column 5 -> 253, 1686
+03:14:12 saved image.png (137403 bytes)
+03:14:18 tap 'notes/plan.md': row 23, column 5 -> 253, 1742
+03:14:25 saved document.png (140636 bytes)
+03:14:31 tap 'http://localhost:5173': row 24, column 5 -> 341, 1798
+03:14:43 saved page.png (242487 bytes)
+03:14:52 saved answered.png (281198 bytes)
+03:15:02 saved windows.png (91093 bytes)
+03:15:04 saved debug-final.png (281198 bytes)
+03:15:19 saved check-light-system.png (51335 bytes)
+03:15:19 status bar with the system light: brightness 40, 497 points lighter, 0 darker
+03:15:37 saved check-light-three-buttons.png (53731 bytes)
+03:15:38 navigation bar with the system light: brightness 27, 1084 points lighter, 0 darker
+03:15:38 done

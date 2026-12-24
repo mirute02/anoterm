@@ -1,0 +1,32 @@
+dev@devbox:~/shop$ cat notes/plan.md
+# Staging rollout
+1. Run the report, compare with last month.
+2. Check the chart on the phone.
+3. Deploy to staging, then read the page.
+
+| 店舗 | Store    | Owner |
+|------|----------|-------|
+| 東京 | Tokyo    | Aoi   |
+| 大阪 | Osaka    | Ren   |
+| 서울 | Seoul    | Jiho  |
+| 上海 | Shanghai | Lin   |
+
+Seoul is down 3%. Ask before repricing.
+dev@devbox:~/shop$ python3 report.py
+ Store         Units Change
+ ──────────────────────────
+ 東京 Tokyo    1,284   +12%
+ 大阪 Osaka      967    +4%
+ 서울 Seoul      842    -3%
+ 上海 Shanghai   731    +9%
+ ──────────────────────────
+ img out/sales.png
+ doc notes/plan.md
+ web http://localhost:5173
+dev@devbox:~/shop$ ./deploy
+Deploy to staging?
+  1. Yes
+  2. Yes, don't ask again
+  3. No, show the diff
+>
+
