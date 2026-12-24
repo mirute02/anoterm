@@ -1,0 +1,79 @@
+# Releasing
+
+A release is the APK people install over the one they already have. Android
+allows that only when both are signed with the same key, and a file that has
+been downloaded cannot be called back. So the steps are scripted, and the
+result is read back from the APK before anything is published.
+
+The owner's side of it — where the key lives, and the one-time set-up — is in
+[`docs/RELEASE_SIGNING.md`](../../docs/RELEASE_SIGNING.md).
+
+## On the machine that holds the key
+
+```bash
+python3 tools/release/release.py
+```
+
+1. **Is main ready?** The checkout has to be `main`, with nothing uncommitted,
+   at the commit GitHub has. `CHANGELOG.md` has to start with the version in
+   `app/build.gradle.kts`. The version must not have been released.
+2. **Build**, from scratch: `./gradlew clean assembleRelease` without caches.
+3. **Check the APK** with `apkcheck.py` (below).
+4. **The release**: `build/release/anoterm-X.Y.Z.apk`, the release's text made
+   from the changelog section, and a **draft** release created with
+   [`gh`](https://cli.github.com/) on the commit that was built.
+
+A draft is visible to the owner only. Install its APK over the app on a phone,
+then press "Publish release". The tag is created at that moment.
+
+| | |
+| --- | --- |
+| `--publish` | publish at once instead of leaving a draft |
+| `--check` | stop after step 1 |
+| `--rehearse` | go through all four steps with a key made for the occasion and deleted afterwards. Nothing is published. This is how to try the steps on a machine |
+| `--title TEXT` | the release's title, instead of one made from the changelog |
+
+Without `gh`, step 4 stops after writing the two files and says how to create
+the release by hand.
+
+## From GitHub
+
+`.github/workflows/release.yml` — Actions, Release, Run workflow — does the
+same on GitHub's machines.
+
+- **rehearsal** needs nothing. It builds, signs with a throwaway key both ways
+  (after the build, as the workflow does, and by the build, as `release.py`
+  does), checks the results, and shows what the release would say.
+- **draft** runs on main only and needs the key stored as secrets of an
+  environment named `release`. It ends with a draft release.
+
+The key is only present in the job that signs, and that job does not run
+Gradle: it is handed the unsigned APK and signs it with `sign.sh`, in the way
+the build's own signing would have.
+
+## What `apkcheck.py` looks at
+
+Everything is read from the APK itself:
+
+- package, version name and version code
+- not debuggable, not test-only
+- one signer, schemes v1, v2 and v3, and the certificate `README.md` publishes
+  (verifying the signature needs `apksigner` from the Android SDK's build tools)
+- nothing in the signing block but signatures and padding
+- the commit recorded in the APK is the commit being released
+- what is stored uncompressed sits where Android wants it
+- no path below somebody's home directory inside. More words to refuse — a
+  name, an address — can be listed in the environment variable
+  `ANOTERM_RELEASE_FORBID`, separated by commas
+
+```bash
+python3 tools/release/apkcheck.py anoterm-0.22.1.apk --certificate project
+```
+
+checks any APK against the project's certificate, a downloaded one included.
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tools/release
+```

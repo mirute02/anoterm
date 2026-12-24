@@ -79,6 +79,14 @@ android {
     checkReleaseBuilds = true
   }
 
+  // AGP は既定で、依存ライブラリの一覧を APK の署名ブロックに入れる。Google Play の鍵で
+  // 暗号化されていて、Google 以外には中身を確かめられない。配る物に、読めない物を
+  // 入れておく理由がないので外す。tools/release/apkcheck.py が、入っていないことを
+  // リリースのたびに確かめる。AAB（Play 向け）は既定のまま。
+  dependenciesInfo {
+    includeInApk = false
+  }
+
   packaging {
     resources {
       excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/DEPENDENCIES", "/META-INF/NOTICE", "/META-INF/LICENSE")

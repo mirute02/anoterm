@@ -1,0 +1,458 @@
+"""Tests for the release tools. Run: python3 -m unittest discover -s tools/release"""
+import datetime
+import hashlib
+import io
+import os
+import stat
+import struct
+import subprocess
+import tempfile
+import unittest
+import zipfile
+from unittest import mock
+from pathlib import Path
+
+import apkcheck
+import project
+import release
+
+HERE = Path(__file__).resolve().parent
+MANIFEST = (HERE / "testdata" / "AndroidManifest-0.22.0.bin").read_bytes()
+PINNED = "7e1677c2e1094ca36b9584990beabb2fb1668b327417ead3b0993ec1b99bbbdb"
+TODAY = datetime.date(2026, 12, 24)
+
+BUILD_FILE = '''android {
+  defaultConfig {
+    applicationId = "app.anoterm"
+    versionCode = 38
+    versionName = "0.22.1"
+  }
+}
+'''
+CHANGELOG = '''# 更新履歴
+
+## 0.22.1 — 2026-12-24
+
+- **時計が読めなかったのを直した。** 続きの
+  説明
+- もう 1 つ
+
+## 0.22.0 — 2026-09-14
+
+- 前の版
+'''
+README = f'''# AnoTerm
+
+```
+CN=AnoTerm, OU=AnoTerm, O=AnoTerm, C=JP
+SHA-256: {PINNED}
+```
+'''
+
+
+def tree(folder, build=BUILD_FILE, changelog=CHANGELOG, readme=README):
+    root = Path(folder)
+    (root / "app").mkdir(parents=True, exist_ok=True)
+    (root / "app/build.gradle.kts").write_text(build, encoding="utf-8")
+    (root / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
+    (root / "README.md").write_text(readme, encoding="utf-8")
+    return root
+
+
+class ProjectTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+
+    def test_version_is_read_from_the_build_file(self):
+        self.assertEqual(project.version(tree(self.folder.name)), ("0.22.1", 38))
+
+    def test_a_build_file_without_one_version_is_refused(self):
+        for build in ("android {}", BUILD_FILE + BUILD_FILE):
+            with self.assertRaises(project.ProjectError):
+                project.version(tree(self.folder.name, build=build))
+
+    def test_the_changelog_has_to_start_with_the_version(self):
+        root = tree(self.folder.name)
+        date, body = project.changelog_entry("0.22.1", root)
+        self.assertEqual(date, "2026-12-24")
+        self.assertTrue(body.startswith("- **時計が読めなかったのを直した。**"))
+        self.assertNotIn("前の版", body)
+        with self.assertRaises(project.ProjectError) as raised:
+            project.changelog_entry("0.23.0", root)
+        self.assertIn("starts with 0.22.1", str(raised.exception))
+
+    def test_an_empty_section_is_refused(self):
+        root = tree(self.folder.name, changelog="## 0.22.1 — 2026-12-24\n\n## 0.22.0 — 2026-09-14\n\n- x\n")
+        with self.assertRaises(project.ProjectError):
+            project.changelog_entry("0.22.1", root)
+
+    def test_the_certificate_is_the_one_line_in_the_readme(self):
+        self.assertEqual(project.certificate(tree(self.folder.name)), PINNED)
+        for readme in ("# AnoTerm\n", README + README):
+            with self.assertRaises(project.ProjectError):
+                project.certificate(tree(self.folder.name, readme=readme))
+
+    def test_the_title_takes_the_bold_lead_when_it_is_short(self):
+        self.assertEqual(project.release_title("0.22.1", "- **直した。** 続き"), "0.22.1 — 直した")
+        self.assertEqual(project.release_title("0.22.1", "- ただの項目"), "v0.22.1")
+        self.assertEqual(project.release_title("0.22.1", "- **" + "長" * 61 + "**"), "v0.22.1")
+
+    def test_the_notes_end_with_how_to_check_the_apk(self):
+        notes = project.release_notes("0.22.1", tree(self.folder.name))
+        self.assertTrue(notes.startswith("- **時計が読めなかったのを直した。**"))
+        self.assertIn("7e:16:77:c2:", notes)
+        self.assertIn("apksigner verify --print-certs anoterm-0.22.1.apk", notes)
+
+
+def prefixed(data):
+    return struct.pack("<I", len(data)) + data
+
+
+def signature(certificate):
+    signed = prefixed(b"") + prefixed(prefixed(certificate)) + prefixed(b"")
+    return prefixed(prefixed(prefixed(signed) + prefixed(b"") + prefixed(b"key")))
+
+
+def archive(files):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as out:
+        for name, data in files.items():
+            out.writestr(name, data)
+    return buffer.getvalue()
+
+
+def with_block(data, entries, lie_about_size=False):
+    end = data.rfind(b"PK\x05\x06")
+    directory = struct.unpack_from("<I", data, end + 16)[0]
+    pairs = b"".join(struct.pack("<QI", len(value) + 4, ident) + value for ident, value in entries)
+    size = len(pairs) + 24
+    block = struct.pack("<Q", size + lie_about_size) + pairs + struct.pack("<Q", size) + b"APK Sig Block 42"
+    out = bytearray(data[:directory] + block + data[directory:])
+    struct.pack_into("<I", out, end + len(block) + 16, directory + len(block))
+    return bytes(out)
+
+
+def vcs_info(revision):
+    return 'repositories {\n  system: GIT\n  local_root_path: "$PROJECT_DIR"\n  revision: "%s"\n}\n' % revision
+
+
+FILES = {"AndroidManifest.xml": MANIFEST, "classes.dex": b"dex\n035\x00" + b"\x00" * 64}
+COMMIT = "a1b2f78f1a03d1b8dcc08a20e5fa1aa3aeb16604"
+
+
+class SigningBlockTest(unittest.TestCase):
+    def test_a_plain_zip_has_none(self):
+        self.assertEqual(apkcheck.signing_block(archive(FILES)), [])
+
+    def test_entries_are_listed_in_order(self):
+        data = with_block(archive(FILES), [(apkcheck.V2, b"two"), (0x504B4453, b"dependencies")])
+        self.assertEqual(apkcheck.signing_block(data), [(apkcheck.V2, b"two"), (0x504B4453, b"dependencies")])
+        self.assertEqual(zipfile.ZipFile(io.BytesIO(data)).read("classes.dex"), FILES["classes.dex"])
+
+    def test_a_damaged_block_is_an_error(self):
+        with self.assertRaises(apkcheck.ApkError):
+            apkcheck.signing_block(with_block(archive(FILES), [(apkcheck.V2, b"two")], lie_about_size=True))
+        with self.assertRaises(apkcheck.ApkError):
+            apkcheck.signing_block(b"this is not a zip file")
+
+    def test_the_certificate_of_each_signer_is_found(self):
+        self.assertEqual(apkcheck.certificates(signature(b"certificate")), [hashlib.sha256(b"certificate").hexdigest()])
+
+
+class ManifestTest(unittest.TestCase):
+    def test_the_published_manifest_is_read(self):
+        about = apkcheck.manifest(MANIFEST)
+        self.assertEqual(about["package"], "app.anoterm")
+        self.assertEqual((about["version_name"], about["version_code"]), ("0.22.0", 37))
+        self.assertEqual((about["min_sdk"], about["target_sdk"]), (24, 36))
+        self.assertFalse(about["debuggable"] or about["test_only"])
+        self.assertIn("android.permission.INTERNET", about["permissions"])
+        self.assertEqual(len(about["permissions"]), 8)
+
+    def test_text_is_not_a_manifest(self):
+        with self.assertRaises(apkcheck.ApkError):
+            apkcheck.manifest(b"<manifest/>")
+
+
+class HomePathTest(unittest.TestCase):
+    def found(self, data):
+        return [m.group(0).replace(b"\x00", b"").decode() for m in apkcheck.HOME_PATH.finditer(data)]
+
+    def test_paths_below_a_home_directory_are_found(self):
+        self.assertEqual(self.found(b'root: "/home/alice/work/app"'), ["/home/alice"])
+        self.assertEqual(self.found(b"at /Users/bob.smith/src"), ["/Users/bob.smith"])
+        self.assertEqual(self.found(b"C:\\Users\\carol\\AppData"), ["C:\\Users\\carol"])
+        self.assertEqual(self.found("x /home/dave/y".encode("utf-16-le")), ["/home/dave"])
+
+    def test_addresses_and_other_words_are_left_alone(self):
+        self.assertEqual(self.found(b"https://example.com/home/index.html"), [])
+        self.assertEqual(self.found(b"see /homepage and ~/home/ and /home/"), [])
+        self.assertEqual(self.found(b"chacha20-poly1305@openssh.com"), [])
+
+
+class InspectTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+
+    def apk(self, data):
+        path = Path(self.folder.name) / "app.apk"
+        path.write_bytes(data)
+        return path
+
+    def apksigner(self, certificate, verifies=True, signers=1, v1="true", v3="true"):
+        """A stand-in that prints what the real tool prints for a good APK.
+
+        Like the real one, it only reports v1 when asked to verify as for an
+        Android older than the app needs.
+        """
+        path = Path(self.folder.name) / "apksigner"
+        lines = [
+            "Verifies" if verifies else "DOES NOT VERIFY",
+            "Verified using v1 scheme (JAR signing): $V1",
+            "Verified using v2 scheme (APK Signature Scheme v2): true",
+            f"Verified using v3 scheme (APK Signature Scheme v3): {v3}",
+            f"Number of signers: {signers}",
+            "Signer #1 certificate DN: CN=AnoTerm, OU=AnoTerm, O=AnoTerm, L=Unknown, ST=Unknown, C=JP",
+            f"Signer #1 certificate SHA-256 digest: {certificate}",
+        ]
+        asked = 'V1=false\ncase " $* " in *" --min-sdk-version 21 "*) V1=%s ;; esac\n' % v1
+        body = "#!/bin/sh\n" + asked + "cat <<REPORT\n" + "\n".join(lines) + "\nREPORT\n"
+        path.write_text(body + ("" if verifies else "echo 'ERROR: no signature' >&2\nexit 1\n"))
+        path.chmod(path.stat().st_mode | stat.S_IEXEC)
+        return str(path)
+
+    def failures(self, results):
+        return [text for passed, text in results if not passed]
+
+    def signed(self, certificate=b"the project's certificate", extra=(), revision=COMMIT):
+        files = dict(FILES, **{apkcheck.VCS_INFO: vcs_info(revision)})
+        blocks = [(apkcheck.V2, signature(certificate)), (apkcheck.V3, signature(certificate)),
+                  (apkcheck.PADDING, b"\x00" * 16)] + list(extra)
+        return self.apk(with_block(archive(files), blocks)), hashlib.sha256(certificate).hexdigest()
+
+    def test_an_unsigned_build_passes_as_unsigned(self):
+        files = dict(FILES, **{apkcheck.VCS_INFO: vcs_info(COMMIT)})
+        results = apkcheck.inspect(self.apk(archive(files)), unsigned=True, version_name="0.22.0",
+                                   version_code=37, revision=COMMIT)
+        self.assertEqual(self.failures(results), [])
+
+    def test_a_signed_build_is_not_unsigned(self):
+        path, _ = self.signed()
+        self.assertIn("it carries a signature, and should not yet", self.failures(apkcheck.inspect(path, unsigned=True)))
+
+    def test_the_release_that_is_expected_passes(self):
+        path, digest = self.signed()
+        results = apkcheck.inspect(path, certificate=digest, version_name="0.22.0", version_code=37,
+                                   revision=COMMIT, apksigner=self.apksigner(digest))
+        self.assertEqual(self.failures(results), [])
+        self.assertEqual(len(results), 8)
+
+    def test_another_version_is_refused(self):
+        path, digest = self.signed()
+        failed = self.failures(apkcheck.inspect(path, certificate=digest, version_name="0.22.1",
+                                                version_code=38, apksigner=self.apksigner(digest)))
+        self.assertEqual(len(failed), 1)
+        self.assertIn("the version name should be 0.22.1; the version code should be 38", failed[0])
+
+    def test_another_key_is_refused(self):
+        path, digest = self.signed(certificate=b"somebody else's")
+        failed = self.failures(apkcheck.inspect(path, certificate=PINNED, apksigner=self.apksigner(digest)))
+        self.assertEqual(len(failed), 1)
+        self.assertIn(f"not the expected {PINNED}", failed[0])
+
+    def test_the_certificate_inside_has_to_be_the_one_the_tool_reports(self):
+        path, _ = self.signed(certificate=b"somebody else's")
+        failed = self.failures(apkcheck.inspect(path, certificate=PINNED, apksigner=self.apksigner(PINNED)))
+        self.assertEqual(len(failed), 1)
+
+    def test_a_signature_that_does_not_verify_is_refused(self):
+        path, digest = self.signed()
+        failed = self.failures(apkcheck.inspect(path, certificate=digest, apksigner=self.apksigner(digest, verifies=False)))
+        self.assertEqual(failed, ["the signature does not verify: ERROR: no signature"])
+
+    def test_two_signers_or_a_missing_scheme_are_refused(self):
+        path, digest = self.signed()
+        for tool in (self.apksigner(digest, signers=2), self.apksigner(digest, v3="false")):
+            self.assertEqual(len(self.failures(apkcheck.inspect(path, certificate=digest, apksigner=tool))), 1)
+
+    def test_the_v1_signature_the_build_file_asks_for_has_to_be_there(self):
+        path, digest = self.signed()
+        passed = apkcheck.inspect(path, certificate=digest, apksigner=self.apksigner(digest))
+        self.assertIn((True, "signed by one signer, schemes v1, v2 and v3: CN=AnoTerm, OU=AnoTerm, "
+                             "O=AnoTerm, L=Unknown, ST=Unknown, C=JP"), passed)
+        failed = self.failures(apkcheck.inspect(path, certificate=digest, apksigner=self.apksigner(digest, v1="false")))
+        self.assertEqual(len(failed), 1)
+        self.assertIn("scheme v1, which app/build.gradle.kts asks for", failed[0])
+
+    def test_the_dependency_list_for_google_is_refused(self):
+        path, digest = self.signed(extra=[(0x504B4453, b"encrypted")])
+        failed = self.failures(apkcheck.inspect(path, certificate=digest, apksigner=self.apksigner(digest)))
+        self.assertEqual(failed, ["the signing block also holds: the app's dependencies, encrypted for Google Play"])
+
+    def test_a_build_from_another_commit_is_refused(self):
+        path, digest = self.signed(revision="97bff5f911273953e5eaf7466758edca83465dbf")
+        failed = self.failures(apkcheck.inspect(path, certificate=digest, revision=COMMIT, apksigner=self.apksigner(digest)))
+        self.assertEqual(len(failed), 1)
+        self.assertIn("Build again from that commit", failed[0])
+
+    def test_a_home_path_or_a_forbidden_word_inside_is_refused(self):
+        files = dict(FILES, **{"assets/info.txt": b"built in /home/alice/anoterm by Alice Example"})
+        path = self.apk(archive(files))
+        failed = self.failures(apkcheck.inspect(path, unsigned=True))
+        self.assertEqual(failed, ["something personal is inside: /home/alice in assets/info.txt"])
+        failed = self.failures(apkcheck.inspect(path, unsigned=True, forbid=["Alice Example"]))
+        self.assertIn("a forbidden word in assets/info.txt", failed[0])
+
+    def stored(self, files):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as out:
+            for name, data in files:
+                out.writestr(name, data)
+        return self.apk(buffer.getvalue())
+
+    def test_entries_stored_out_of_place_are_refused(self):
+        # a local header is 30 bytes and then the name: "ab" puts its data on 32,
+        # and a six-letter name after four bytes of data puts the next on 72
+        good = self.stored([("ab", b"wxyz"), ("cdefgh", b"12345678"), ("ijklmn", b"1234")])
+        self.assertEqual(apkcheck.misplaced(good, zipfile.ZipFile(good)), [])
+        bad = self.stored([("ab", b"x"), ("resources.arsc", b"table"), ("lib/arm64-v8a/libx.so", b"elf")])
+        found = apkcheck.misplaced(bad, zipfile.ZipFile(bad))
+        self.assertEqual(len(found), 2)
+        self.assertTrue(found[0].startswith("resources.arsc does not start on a multiple of 4 bytes"))
+        self.assertTrue(found[1].startswith("lib/arm64-v8a/libx.so does not start on a multiple of 16384 bytes"))
+        squeezed = self.apk(archive({"resources.arsc": b"table" * 50}))
+        found = apkcheck.misplaced(squeezed, zipfile.ZipFile(squeezed))
+        self.assertEqual(len(found), 1)
+        self.assertTrue(found[0].startswith("resources.arsc is compressed"))
+
+    def test_on_github_the_report_is_also_an_annotation(self):
+        path, digest = self.signed()
+        results = apkcheck.inspect(path, certificate=digest, apksigner=self.apksigner(digest))
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+            self.assertTrue(apkcheck.report(path, results, out=out))
+        last = out.getvalue().splitlines()[-1]
+        self.assertTrue(last.startswith("::notice title=The APK, checked::app.apk: "))
+        self.assertIn("%0A  ok    not debuggable, not test-only%0A", last)
+
+    def test_a_file_that_is_not_an_apk_is_refused(self):
+        for data in (b"not a zip", archive({"classes.dex": b""})):
+            results = apkcheck.inspect(self.apk(data), unsigned=True)
+            self.assertEqual(len(results), 1)
+            self.assertIn("cannot be read as an APK", results[0][1])
+
+    def test_without_apksigner_nothing_is_called_verified(self):
+        path, digest = self.signed()
+        with mock.patch.object(apkcheck, "find_apksigner", return_value=None):
+            failed = self.failures(apkcheck.inspect(path, certificate=digest))
+        self.assertEqual(len(failed), 1)
+        self.assertIn("apksigner was not found", failed[0])
+
+    def test_the_newest_build_tools_are_used(self):
+        sdk = Path(self.folder.name) / "sdk"
+        for version in ("34.0.0", "36.0.0", "9.0.0", "35.0.0-rc4"):
+            (sdk / "build-tools" / version).mkdir(parents=True)
+            (sdk / "build-tools" / version / "apksigner").write_text("#!/bin/sh\n")
+        with mock.patch.dict(os.environ, {"ANDROID_HOME": str(sdk)}):
+            os.environ.pop("APKSIGNER", None)
+            self.assertEqual(apkcheck.find_apksigner(root=self.folder.name),
+                             str(sdk / "build-tools" / "36.0.0" / "apksigner"))
+            self.assertEqual(apkcheck.find_apksigner("/somewhere/apksigner"), "/somewhere/apksigner")
+
+
+class ReadyTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        base = Path(self.folder.name)
+        self.origin, self.root = base / "origin.git", tree(base / "work")
+        self.git("init", "-q", "--bare", "-b", "main", str(self.origin), cwd=base)
+        self.git("init", "-q", "-b", "main")
+        self.git("add", "-A")
+        self.commit("first")
+        self.git("remote", "add", "origin", str(self.origin))
+        self.git("push", "-q", "origin", "main")
+
+    def git(self, *args, cwd=None):
+        subprocess.run(["git", *args], cwd=str(cwd or self.root), check=True,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def commit(self, message):
+        self.git("-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                 "commit", "-q", "--allow-empty", "-am", message)
+
+    def failures(self, **options):
+        results, _ = release.ready(self.root, options.pop("today", TODAY), **options)
+        return [text for passed, text in results if not passed]
+
+    def test_a_pushed_clean_main_is_ready(self):
+        results, facts = release.ready(self.root, TODAY)
+        self.assertEqual([text for passed, text in results if not passed], [])
+        self.assertEqual((facts["name"], facts["code"]), ("0.22.1", 38))
+        self.assertEqual(len(facts["commit"]), 40)
+
+    def test_changes_are_named_in_full(self):
+        (self.root / "README.md").write_text(README + "x\n", encoding="utf-8")
+        (self.root / "notes.txt").write_text("x\n", encoding="utf-8")
+        failed = self.failures()
+        self.assertEqual(len(failed), 1)
+        self.assertIn("uncommitted changes (README.md, notes.txt)", failed[0])
+
+    def test_another_branch_is_not_main(self):
+        self.git("checkout", "-q", "-b", "topic")
+        self.assertIn("this is topic, and releases are built from main", self.failures()[0])
+
+    def test_a_commit_github_does_not_have_stops_it(self):
+        self.commit("local only")
+        self.assertIn("push or pull first", self.failures()[0])
+
+    def test_the_changelog_may_be_dated_before_the_release_but_not_after(self):
+        day = datetime.timedelta(days=1)
+        self.assertEqual(self.failures(today=TODAY + 30 * day), [])
+        results, _ = release.ready(self.root, TODAY + 30 * day)
+        self.assertTrue(any("dated 2026-12-24 (30 days ago" in text for _, text in results))
+        # one day of slack, because a workflow's clock is UTC and the owner's is not
+        self.assertEqual(self.failures(today=TODAY - day), [])
+        self.assertIn("and today is only 2026-12-22", self.failures(today=TODAY - 2 * day)[0])
+
+    def test_a_date_that_is_no_day_stops_it(self):
+        (self.root / "CHANGELOG.md").write_text(CHANGELOG.replace("2026-12-24", "2026-02-30"), encoding="utf-8")
+        self.commit("a day that does not exist")
+        self.git("push", "-q", "origin", "main")
+        self.assertIn("which is not a day", self.failures()[0])
+
+    def test_a_workflow_checkout_is_not_asked_for_its_branch(self):
+        self.git("checkout", "-q", "-b", "topic")
+        self.assertEqual(len(self.failures()), 1)
+        self.assertEqual(self.failures(ci=True), [])
+
+    def test_a_version_that_was_released_stops_it(self):
+        self.git("tag", "v0.22.1")
+        self.git("push", "-q", "origin", "v0.22.1")
+        self.assertIn("v0.22.1 has been released already", self.failures()[0])
+
+    def test_the_changelog_has_to_lead_with_the_version(self):
+        (self.root / "app/build.gradle.kts").write_text(BUILD_FILE.replace("0.22.1", "0.23.0"), encoding="utf-8")
+        self.commit("bump")
+        self.git("push", "-q", "origin", "main")
+        self.assertIn("CHANGELOG.md starts with 0.22.1, but app/build.gradle.kts says 0.23.0", self.failures()[0])
+
+    def test_the_catalogs_text_is_asked_for_once_there_is_store_metadata(self):
+        folder = self.root / project.STORE_METADATA / "en-US" / "changelogs"
+        folder.mkdir(parents=True)
+        (folder / "37.txt").write_text("older\n", encoding="utf-8")
+        self.git("add", "-A")
+        self.commit("metadata")
+        self.git("push", "-q", "origin", "main")
+        self.assertIn("changelogs/38.txt is missing", self.failures()[0])
+        (folder / "38.txt").write_text("newer\n", encoding="utf-8")
+        self.git("add", "-A")
+        self.commit("what's new")
+        self.git("push", "-q", "origin", "main")
+        self.assertEqual(self.failures(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
