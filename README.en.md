@@ -172,6 +172,19 @@ Check an APK against it with `apksigner verify --print-certs <apk>`.
 a different app and refuses to update over it, so an APK with another fingerprint is
 not from this project.
 
+### Getting updates
+
+The app does not look for new versions itself: the only hosts it connects to on its
+own are the SSH servers you add. There are two ways to hear about a release:
+
+- Add this repository's URL, `https://github.com/mirute02/anoterm`, to
+  [Obtainium](https://github.com/ImranR98/Obtainium). It notifies you of a new release
+  and updates from there
+- On GitHub, set Watch → Custom → Releases for this repository
+
+Every release is signed with the key above, so an update installs over the app you
+have and keeps your hosts and settings.
+
 ### Building it yourself
 
 ```bash
@@ -226,7 +239,10 @@ it — see [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md).
 `signingConfigs` in `app/build.gradle.kts` reads these through
 `project.findProperty()`, so a checkout without them still builds — unsigned.
 
-See [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md).
+Releasing is scripted: `python3 tools/release/release.py` builds from scratch, reads the
+APK back to check it, and drafts the release. See
+[tools/release/README.md](tools/release/README.md) and
+[docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md).
 
 ## Security
 

@@ -1,0 +1,34 @@
+AnoTerm is an SSH terminal made for a phone-sized screen. Nothing has to be installed on the machine you connect to: SSH is enough, and tmux is used when it is there.
+
+It was built for watching, answering and checking on long-running programs in a terminal from a phone, coding agents such as Claude Code or Codex among them. The app itself contains no AI and has no server of its own: by itself it connects only to the SSH servers you add.
+
+Answering and checking
+
+* A floating pad with 1, 2, 3 and Esc sits over the terminal, so a prompt can be answered while the keyboard stays closed. Long-press its knob and it becomes arrows and Enter.
+* Tap a file path on screen to open the image or the document it names. Documents are shown with line numbers and without wrapping.
+* Tap an http:// URL and the page opens beside the terminal. The traffic goes through the SSH connection, so a development server bound to localhost on the far end can be seen without exposing it.
+* A terminal-only view hides every bar. The auxiliary keys (Esc, arrows, Ctrl, Shift+Tab) are there only while the keyboard is open.
+
+tmux
+
+* Put a session name in the host and the app attaches to it on connect, so a dropped connection does not cost you the work.
+* One drawer lists every window of every open connection, and one tap reaches any of them.
+* No prefix key is ever sent. Every tmux action runs a tmux command, so it works whatever your prefix is.
+
+Terminal
+
+* Wide and combining characters are drawn at the right width. Character widths and UTF-8 decoding are implemented in the app, so tables and the cursor stay aligned with Japanese, Chinese or Korean text on screen.
+* Alternate screen, scroll regions and mouse reporting. Scrolling with momentum, find in the history, pinch to change the text size.
+* JetBrains Mono is bundled, so rendering does not depend on the device's fonts.
+
+Connecting
+
+* Password or private key, including keys protected by a passphrase.
+* Over a working password connection the app can add your public key to the server, like ssh-copy-id.
+* Host keys are recorded on first use, and a changed key refuses the connection.
+* Passwords and keys are stored encrypted under an Android Keystore key. An app lock with biometrics is optional.
+* A foreground service keeps the session alive while the screen is off.
+
+The app's own text is English and Japanese. What the terminal shows comes from the host you connect to.
+
+No ads, no analytics, no crash reporting. A web page is loaded only when you tap its URL.

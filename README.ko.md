@@ -151,6 +151,19 @@ SHA-256: 7e1677c2e1094ca36b9584990beabb2fb1668b327417ead3b0993ec1b99bbbdb
 **이 지문은 바뀌지 않습니다.** 키가 바뀐 앱은 Android가 다른 앱으로 취급해 덮어쓸 수 없으므로,
 지문이 다른 APK는 이 프로젝트의 것이 아닙니다.
 
+### 업데이트 받기
+
+앱은 새 버전을 스스로 확인하지 않습니다. 앱이 스스로 접속하는 곳은 추가한 SSH 서버뿐이기
+때문입니다. 새 버전을 알 수 있는 방법은 두 가지입니다.
+
+- 이 저장소의 주소 `https://github.com/mirute02/anoterm`을
+  [Obtainium](https://github.com/ImranR98/Obtainium)에 추가합니다. 새 릴리스가 나오면 알림이 오고,
+  거기서 업데이트할 수 있습니다
+- GitHub에서 이 저장소를 Watch → Custom → Releases로 설정합니다
+
+모든 판은 위 인증서의 키로 서명되어 있으므로, 업데이트는 설치된 앱 위에 덮어써지고
+호스트와 설정은 그대로 남습니다.
+
 ### 직접 빌드하기
 
 ```bash
@@ -198,6 +211,10 @@ ANOTERM_KEY_PASSWORD=...
 인증서의 DN은 APK를 손에 넣은 누구나 읽을 수 있으므로, 실명이 아니라 프로젝트 이름을 넣습니다.
 한 번 배포한 키는 바꿀 수 없습니다. 자세한 내용은
 [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md).
+
+릴리스 절차는 스크립트로 만들어 두었습니다. `python3 tools/release/release.py`가 처음부터
+빌드하고, 만들어진 APK를 다시 읽어 확인한 뒤, 초안 릴리스를 만듭니다. 자세한 내용은
+[tools/release/README.md](tools/release/README.md).
 
 ## 보안
 

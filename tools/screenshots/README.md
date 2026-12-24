@@ -49,6 +49,10 @@ Nothing in the app is changed for it.
 On GitHub: Actions, Screenshots, Run workflow. Then download the artifact and
 copy `readme/*.png` over `docs/images/`.
 
+The app catalogs show the same four pictures, from copies under
+`fastlane/metadata/android/`. `python3 tools/check-listing.py --sync` copies
+them again, and CI fails while the two differ.
+
 Run workflow also asks for the emulator's Android version, as an API level, and
 its system image. The pictures in the READMEs are from the default, level 34.
 Another level is for making the check above on that version; the pictures may

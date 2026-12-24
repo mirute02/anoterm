@@ -1,0 +1,2 @@
+- On a phone set to light mode, the clock and the battery icon at the top could not be read: dark icons on the app's dark bar. Both system bars are now drawn the same way whatever the phone is set to.
+- For the same reason, phones with three-button navigation showed a white bar under the app. It is dark now.

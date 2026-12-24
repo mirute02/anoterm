@@ -137,6 +137,16 @@ SHA-256: 7e1677c2e1094ca36b9584990beabb2fb1668b327417ead3b0993ec1b99bbbdb
 **这个指纹不会变。** 换了密钥的应用会被 Android 当作另一个应用，无法覆盖更新，
 因此指纹不同的 APK 不是本项目的产物。
 
+### 获取更新
+
+应用不会自己检查新版本：它主动连接的只有你添加的 SSH 服务器。得知新版本有两种办法：
+
+- 把本仓库的地址 `https://github.com/mirute02/anoterm` 添加到
+  [Obtainium](https://github.com/ImranR98/Obtainium)。有新的 Release 时它会通知你，并可从那里更新
+- 在 GitHub 上对本仓库选择 Watch → Custom → Releases
+
+每个版本都用上面那张证书对应的密钥签名，所以更新会覆盖安装在现有应用之上，主机和设置都会保留。
+
 ### 自己构建
 
 ```bash
@@ -182,6 +192,9 @@ ANOTERM_KEY_PASSWORD=...
 
 证书的 DN 任何拿到 APK 的人都能读到，所以写项目名而不是真实姓名。
 一旦分发过的密钥就不能再更换。详见 [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md)。
+
+发布流程已写成脚本：`python3 tools/release/release.py` 会从头构建，回读并核对生成的 APK，
+然后创建草稿 Release。详见 [tools/release/README.md](tools/release/README.md)。
 
 ## 安全
 

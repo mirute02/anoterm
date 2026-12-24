@@ -14,6 +14,78 @@ apksigner verify --print-certs app-release.apk
 
 ここに本名を入れると、公開した瞬間から取り消せない。プロジェクト名や組織名にすること。
 
+## リリースの出し方
+
+版を上げる変更を main に入れてから出す。版を上げるときに書く物は 3 つ:
+`app/build.gradle.kts` の `versionCode` と `versionName`、`CHANGELOG.md` の先頭の節、
+`fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`（アプリ一覧サイトが
+「この版の変更点」として出す文。500 バイトまで。`ja-JP` にも置ける）。
+
+出し方は 2 通りある。どちらも結果は**下書きのリリース**で、公開は自分で押す。
+
+### A. 鍵のある端末で
+
+```bash
+python3 tools/release/release.py
+```
+
+main が出せる状態かを確かめ、一からビルドし、出来た APK を読み戻して確かめてから、
+`gh` で下書きのリリースを作る。確かめるのは、版、v1・v2・v3 の署名、証明書が README の
+指紋と一致すること、ビルドしたコミット、ホームディレクトリのパスが入っていないこと。
+どこかが合わなければ、何も公開せずに止まって理由を言う。
+
+- 試すだけなら `--rehearse`。その場で作った使い捨ての鍵で同じ手順を通し、何も公開しない
+- 本名やメールアドレスのように APK に入っていてはいけない語は、環境変数
+  `ANOTERM_RELEASE_FORBID` にカンマ区切りで入れておくと一緒に探す。リポジトリには書かない
+- `gh` が無ければ、APK とリリースの文を `build/release/` に置いて、手で作る手順を表示する
+
+### B. GitHub 上で
+
+Actions → Release → Run workflow で `draft` を選ぶ。ビルドと署名を GitHub のマシンで行い、
+下書きのリリースを作る。`rehearsal` は、鍵なしで同じ流れを試す。
+
+初回だけ、鍵を GitHub に預ける。**預けるのは自分の手で行う。鍵やパスワードを、チャットや
+AI エージェントに渡さない。**
+
+1. リポジトリの Settings → Environments → New environment で `release` を作る。
+   Deployment branches を「Selected branches and tags」にして、Add deployment branch or
+   tag rule で `main`（Ref type は Branch）だけを加える。こうすると、他のブランチの
+   ワークフローからは鍵を読めない
+2. その環境の Environment secrets（Add environment secret）に 3 つ入れる
+   - `ANOTERM_KEYSTORE_BASE64` — キーストアを base64 にした文字列
+     （`base64 < ~/keys/anoterm-release-v2.jks` の出力）
+   - `ANOTERM_STORE_PASSWORD` — キーストアのパスワード
+   - `ANOTERM_KEY_PASSWORD` — 鍵のパスワード
+3. 鍵の別名が `anoterm` でなければ、Environment variables に `ANOTERM_KEY_ALIAS` を入れる
+4. 任意。本名やメールアドレスのように APK に入っていてはいけない語を、Environment secrets の
+   `ANOTERM_RELEASE_FORBID` にカンマ区切りで入れておくと、署名後の点検で一緒に探す
+
+`gh` があれば、鍵のある端末から、値を画面に出さずに入れられる（1 は先に済ませておく）:
+
+```bash
+base64 < ~/keys/anoterm-release-v2.jks | gh secret set ANOTERM_KEYSTORE_BASE64 --env release
+gh secret set ANOTERM_STORE_PASSWORD --env release   # 値を聞かれる
+gh secret set ANOTERM_KEY_PASSWORD --env release
+```
+
+鍵を読めるのは署名するジョブだけで、そのジョブでは Gradle を動かさない。ビルドは別の
+ジョブで済ませ、未署名の APK を受け取って `apksigner` で署名する。ビルドのプラグインや
+依存ライブラリが鍵に触れる機会を作らないため。署名した APK は、A と同じ点検を通る。
+
+GitHub に預けても、手元の鍵とパスワードのバックアップ（5 節）は要る。Secrets は
+書き込めるが、読み出せない。
+
+### 公開する前に
+
+下書きのリリースに付いた APK を、いま入っているアプリの上から実機に入れる。上書きで
+入れば、鍵は合っている。動きを見てから「Publish release」を押す。タグはその時に付く。
+だめなら下書きを消す。下書きはリポジトリに書き込める人にしか見えず、誰にも配られていない。
+
+リリースに置く APK は 1 つだけにする。Obtainium のような更新アプリは、APK が複数あると
+どれを入れるかを利用者に聞く。
+
+以下の 1〜5 節は、鍵の作り方と、上の手順が中で行っていることの説明。
+
 ## 1. 鍵の生成（初回のみ）
 
 ```bash
@@ -49,9 +121,16 @@ ANOTERM_KEY_PASSWORD=<key password>
 
 ## 3. ビルド
 
+普段は `tools/release/release.py` が行う。手で行うなら:
+
 ```bash
-./gradlew assembleRelease
+./gradlew clean assembleRelease --no-build-cache --no-configuration-cache --no-daemon
 ```
+
+**コミットしていない変更がある状態でビルドしない。** APK には、ビルドしたときのコミットが
+記録される（`META-INF/version-control-info.textproto`）。0.22.0 は、その版のコミットを
+作る前の作業ツリーからビルドしたので、1 つ前の 0.21.0 のコミットが記録されている。
+どのソースから出来た APK かを後から辿れなくなる。
 
 `--offline` は使えない。R8 の Compose マッピング生成が追加の依存を取りに行く。
 
@@ -66,8 +145,9 @@ apksigner verify --verbose --print-certs app/build/outputs/apk/release/app-relea
 確認すること:
 
 - `Verifies` が出ている
-- v2 と v3 が `true`（`build.gradle.kts` で v1/v2/v3 を明示している。
-  v1 は minSdk 24 では不要なため AGP が省くことがある）
+- v2 と v3 が `true`。v1 も付いているが、`apksigner` は Android 7.0 以上向けのアプリでは
+  v1 を見ないので `false` と出る。`--min-sdk-version 21` を足すと v1 も検証して `true` になる
+  （`build.gradle.kts` で v1・v2・v3 を明示している）
 - **DN に本名が入っていない**
 - 証明書 SHA-256 が `~/keys/anoterm-keystore-info-v2.txt` の記録と一致する
 
@@ -75,6 +155,13 @@ apksigner verify --verbose --print-certs app/build/outputs/apk/release/app-relea
 
 ```bash
 strings app-release.apk | grep -iE "本名|/home/<user>|メールアドレス"
+```
+
+`tools/release/apkcheck.py` は、ここまでの確認をまとめて行う（`release.py` が呼ぶ）。
+ダウンロードした APK がこのプロジェクトの物かを確かめるのにも使える:
+
+```bash
+python3 tools/release/apkcheck.py anoterm-X.Y.Z.apk --certificate project
 ```
 
 ## 5. バックアップ

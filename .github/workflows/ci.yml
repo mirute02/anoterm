@@ -18,8 +18,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: String resources
         run: python3 tools/check-strings.py
-      - name: Release tools
-        run: python3 -m unittest discover -s tools/release
+      - name: Catalog listing
+        run: python3 tools/check-listing.py
+      - name: Tools' own tests
+        run: |
+          python3 -m unittest discover -s tools
+          python3 -m unittest discover -s tools/release
       - name: Unit tests
         run: ./gradlew test --stacktrace
       - name: Assemble debug

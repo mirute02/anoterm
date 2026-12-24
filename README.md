@@ -154,6 +154,19 @@ SHA-256: 7e1677c2e1094ca36b9584990beabb2fb1668b327417ead3b0993ec1b99bbbdb
 **この指紋は変えられない。** 鍵が変わったアプリは Android から別アプリとして扱われ、
 上書き更新ができなくなる。異なる指紋の APK は、このプロジェクトのものではない。
 
+### 更新を受け取る
+
+アプリは新しい版を自分では確かめない。アプリが自分から接続するのは、追加した SSH
+サーバーだけにしてあるため。新しい版を知る方法は 2 つある。
+
+- [Obtainium](https://github.com/ImranR98/Obtainium) に、このリポジトリの URL
+  `https://github.com/mirute02/anoterm` を追加する。新しいリリースが出ると通知が来て、
+  そこから更新できる
+- GitHub でこのリポジトリを Watch → Custom → Releases にする。リリースのたびに通知が来る
+
+どの版も上の証明書の鍵で署名してあるので、更新は入っているアプリに上書きで入り、
+接続先や設定は残る。
+
 ### 自分でビルドする
 
 ```bash
@@ -205,7 +218,10 @@ ANOTERM_KEY_PASSWORD=...
 `app/build.gradle.kts` の `signingConfigs` は `project.findProperty()` 経由で読むため、
 プロパティが無い環境では署名なしビルドになる。クローン直後でもビルドが通る。
 
-詳細は [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md)。
+リリースを出す手順は `python3 tools/release/release.py` にまとめてある。一からビルドし、
+出来た APK を読み戻して確かめてから、下書きのリリースを作る。
+[tools/release/README.md](tools/release/README.md) と
+[docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md) を参照。
 
 ## セキュリティ
 
