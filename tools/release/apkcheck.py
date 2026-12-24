@@ -239,19 +239,32 @@ def apksigner_report(tool, path, as_for_api=None):
     lines = done.stdout.splitlines()
     report = {
         "verifies": done.returncode == 0 and "Verifies" in lines,
-        "schemes": {}, "signers": None, "dn": None, "sha256": None,
+        "schemes": {}, "signers": None, "dn": None, "sha256": None, "certificates": [],
         "errors": [l for l in done.stderr.splitlines() if l and not l.startswith("Picked up ")],
     }
     for line in lines:
         scheme = re.match(r"Verified using (v[\d.]+) scheme .*: (true|false)$", line)
+        # A signer is "Signer #1" in older versions of the tool and
+        # "Signer (minSdkVersion=24, maxSdkVersion=2147483647)" in newer ones.
+        signer = re.match(r"Signer (?:#\d+|\(.*?\)) certificate (DN|SHA-256 digest): (.+)$", line)
         if scheme:
             report["schemes"][scheme.group(1)] = scheme.group(2) == "true"
         elif line.startswith("Number of signers: "):
             report["signers"] = int(line.split(": ", 1)[1])
-        elif line.startswith("Signer #1 certificate DN: "):
-            report["dn"] = line.split(": ", 1)[1]
-        elif line.startswith("Signer #1 certificate SHA-256 digest: "):
-            report["sha256"] = line.split(": ", 1)[1].strip().lower()
+        elif signer and signer.group(1) == "DN":
+            report["dn"] = report["dn"] or signer.group(2)
+        elif signer:
+            digest = signer.group(2).strip().lower()
+            if digest not in report["certificates"]:
+                report["certificates"].append(digest)
+    if len(report["certificates"]) == 1:
+        report["sha256"] = report["certificates"][0]
+    elif report["verifies"]:
+        # Say what the tool printed, so that a format this does not know can be added.
+        said = [l for l in lines if "certificate" in l and "digest" not in l.replace("SHA-256 digest", "")]
+        report["errors"].append(
+            f"{len(report['certificates'])} signer certificates were read from the tool's report"
+            + (": " + " | ".join(said[:4]) if said else ", which names none"))
     return report
 
 
@@ -387,8 +400,12 @@ def inspect(path, unsigned=False, certificate=None, version_name=None, version_c
                 say(not wrong, "; ".join(wrong) if wrong else
                     f"signed by one signer, schemes v1, v2 and v3: {report['dn']}")
                 inside = sorted({digest for ident, value in blocks if ident in (V2, V3) for digest in certificates(value)})
-                if certificate is not None:
-                    same = report["sha256"] == certificate and inside == [certificate]
+                if report["sha256"] is None or inside != [report["sha256"]]:
+                    say(False, "the signer's certificate could not be established: "
+                        + ("; ".join(report["errors"][:2]) or
+                           f"the tool reports {report['sha256']} and the signing block holds {', '.join(inside) or 'none'}"))
+                elif certificate is not None:
+                    same = report["sha256"] == certificate
                     say(same, f"the certificate is the expected one: {certificate}" if same else
                         f"the certificate is {report['sha256']}, not the expected {certificate}. "
                         "An update signed with another key cannot be installed over the app people have")
@@ -428,8 +445,9 @@ def inspect(path, unsigned=False, certificate=None, version_name=None, version_c
 
 def annotation(level, title, text):
     """A line that makes GitHub Actions show `text` on the run's page."""
-    escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-    return f"::{level} title={title}::{escaped}"
+    text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    title = title.replace("%", "%25").replace(":", "%3A").replace(",", "%2C")
+    return f"::{level} title={title}::{text}"
 
 
 def report(path, results, out=sys.stdout):

@@ -26,14 +26,17 @@ if [ -z "$apksigner" ]; then
   echo "apksigner was not found. It is in the Android SDK's build-tools folder." >&2
   exit 1
 fi
-echo "signing with $apksigner ($("$apksigner" --version 2>/dev/null | tail -n 1))"
+version="$("$apksigner" --version 2>/dev/null | tail -n 1)"
+echo "signing with $apksigner ($version)"
 
 # The build aligned what the APK stores uncompressed. Newer versions of the tool
 # can be told to leave that alone; older ones align again by their own rules,
 # and apkcheck.py then says whether the result is still right.
 keep=()
+alignment="aligned again by the tool's own rules"
 if "$apksigner" sign --help 2>&1 | grep -q -- "--alignment-preserved"; then
   keep=(--alignment-preserved true)
+  alignment="every entry left where the build put it"
 fi
 
 "$apksigner" sign \
@@ -41,6 +44,9 @@ fi
   --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
   --v1-signing-enabled true --v1-signer-name CERT \
   --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
-  "${keep[@]}" \
+  ${keep[@]+"${keep[@]}"} \
   --out "$signed" "$unsigned"
-echo "signed: $signed"
+echo "signed: $signed ($alignment)"
+if [ "${GITHUB_ACTIONS:-}" = true ]; then
+  echo "::notice title=Signed after the build::$(basename "$signed") was signed with apksigner $version; $alignment."
+fi

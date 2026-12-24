@@ -216,7 +216,7 @@ def rehearse(root, args, gh):
         passed = apkcheck.report(built, checks)
         refused = apkcheck.inspect(built, certificate=project.certificate(root),
                                    version_name=name, version_code=code)
-        gate = any(not ok and "certificate" in text for ok, text in refused)
+        gate = any(not ok and "not the expected" in text for ok, text in refused)
         print(f"  {'ok  ' if gate else 'FAIL'}  checked against the project's certificate, this APK is "
               + ("refused, as an APK signed with any other key must be" if gate else "NOT refused"))
         built.unlink()

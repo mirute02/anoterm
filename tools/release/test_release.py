@@ -201,7 +201,7 @@ class InspectTest(unittest.TestCase):
         path.write_bytes(data)
         return path
 
-    def apksigner(self, certificate, verifies=True, signers=1, v1="true", v3="true"):
+    def apksigner(self, certificate, verifies=True, signers=1, v1="true", v3="true", name="Signer #1"):
         """A stand-in that prints what the real tool prints for a good APK.
 
         Like the real one, it only reports v1 when asked to verify as for an
@@ -214,8 +214,11 @@ class InspectTest(unittest.TestCase):
             "Verified using v2 scheme (APK Signature Scheme v2): true",
             f"Verified using v3 scheme (APK Signature Scheme v3): {v3}",
             f"Number of signers: {signers}",
-            "Signer #1 certificate DN: CN=AnoTerm, OU=AnoTerm, O=AnoTerm, L=Unknown, ST=Unknown, C=JP",
-            f"Signer #1 certificate SHA-256 digest: {certificate}",
+            f"{name} certificate DN: CN=AnoTerm, OU=AnoTerm, O=AnoTerm, L=Unknown, ST=Unknown, C=JP",
+            f"{name} certificate SHA-256 digest: {certificate}",
+            f"{name} certificate SHA-1 digest: 0123456789abcdef0123456789abcdef01234567",
+            f"{name} key algorithm: RSA",
+            f"{name} public key SHA-256 digest: " + "9" * 64,
         ]
         asked = 'V1=false\ncase " $* " in *" --min-sdk-version 21 "*) V1=%s ;; esac\n' % v1
         body = "#!/bin/sh\n" + asked + "cat <<REPORT\n" + "\n".join(lines) + "\nREPORT\n"
@@ -256,6 +259,20 @@ class InspectTest(unittest.TestCase):
         self.assertEqual(len(failed), 1)
         self.assertIn("the version name should be 0.22.1; the version code should be 38", failed[0])
 
+    def test_the_newer_tool_names_the_signer_differently(self):
+        path, digest = self.signed()
+        tool = self.apksigner(digest, name="Signer (minSdkVersion=24, maxSdkVersion=2147483647)")
+        results = apkcheck.inspect(path, certificate=digest, apksigner=tool)
+        self.assertEqual(self.failures(results), [])
+        self.assertIn((True, f"the certificate is the expected one: {digest}"), results)
+
+    def test_a_report_that_cannot_be_read_passes_for_nothing(self):
+        path, digest = self.signed()
+        failed = self.failures(apkcheck.inspect(path, certificate=digest, apksigner=self.apksigner(digest, name="Unterzeichner 1")))
+        self.assertEqual(len(failed), 1)
+        self.assertIn("the signer's certificate could not be established: 0 signer certificates were read "
+                      "from the tool's report: Unterzeichner 1 certificate DN", failed[0])
+
     def test_another_key_is_refused(self):
         path, digest = self.signed(certificate=b"somebody else's")
         failed = self.failures(apkcheck.inspect(path, certificate=PINNED, apksigner=self.apksigner(digest)))
@@ -266,6 +283,7 @@ class InspectTest(unittest.TestCase):
         path, _ = self.signed(certificate=b"somebody else's")
         failed = self.failures(apkcheck.inspect(path, certificate=PINNED, apksigner=self.apksigner(PINNED)))
         self.assertEqual(len(failed), 1)
+        self.assertIn("the signer's certificate could not be established", failed[0])
 
     def test_a_signature_that_does_not_verify_is_refused(self):
         path, digest = self.signed()
@@ -334,7 +352,7 @@ class InspectTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
             self.assertTrue(apkcheck.report(path, results, out=out))
         last = out.getvalue().splitlines()[-1]
-        self.assertTrue(last.startswith("::notice title=The APK, checked::app.apk: "))
+        self.assertTrue(last.startswith("::notice title=The APK%2C checked::app.apk: "))
         self.assertIn("%0A  ok    not debuggable, not test-only%0A", last)
 
     def test_a_file_that_is_not_an_apk_is_refused(self):
