@@ -442,6 +442,17 @@ def attached() -> bool:
     return bool(tmux("list-clients", "-t", SESSION, check=False).strip())
 
 
+def first_connection_notice(root: ET.Element | None) -> bool:
+    """Presses OK on the notice the app shows when it first sees a host's key."""
+    if not matching(root, text=STR["first_seen_title"]):
+        return False
+    shot("debug-first-connection")
+    for ok in matching(root, text="OK")[:1]:
+        tap_node(ok)
+        time.sleep(1.5)
+    return True
+
+
 def connect() -> None:
     wait_until("the saved host in the list", host_rows, 15)
     shot("hosts")
@@ -459,17 +470,26 @@ def connect() -> None:
         if rows and time.time() - tapped_at > 10:
             tap_node(rows[0])  # again if the list is still there ten seconds later
             tapped_at = time.time()
-        elif matching(root, text=STR["first_seen_title"]):
-            shot("debug-first-connection")
-            ok = matching(root, text="OK")
-            if ok:
-                tap_node(ok[0])
+        elif first_connection_notice(root):
+            pass
         elif failed and matching(root, contains=failed):
             shot("missing-connection")
             dump(save_as="missing-connection")
             raise RuntimeError("the app reports that the connection failed")
         time.sleep(1)
-    time.sleep(4)
+    # The notice about the host's key can come up a moment after the session is
+    # attached, and it then covers the terminal. So the terminal has to be seen
+    # twice in a row, with nothing over it, before the run goes on.
+    seen = 0
+    for _ in range(12):
+        root = dump()
+        if first_connection_notice(root):
+            seen = 0
+        elif on_terminal(root):
+            seen += 1
+            if seen == 2:
+                break
+        time.sleep(1)
     size = tmux("display-message", "-p", "-t", PANE, "#{window_width}x#{window_height}").strip()
     log(f"attached: the terminal is {size}")
     dump(save_as="attached")
@@ -589,6 +609,9 @@ def ensure_terminal() -> None:
         dismiss_system_dialogs(root)
         if on_terminal(root):
             return
+        if first_connection_notice(root):
+            log("closed the notice about the host's key")
+            continue
         rows = host_rows(root)
         if rows:
             log("back on the host list; opening the terminal again")
