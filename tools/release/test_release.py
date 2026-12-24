@@ -142,6 +142,13 @@ def vcs_info(revision):
 
 
 FILES = {"AndroidManifest.xml": MANIFEST, "classes.dex": b"dex\n035\x00" + b"\x00" * 64}
+
+
+def manifest_with_code(code):
+    """The published manifest, saying another version code than its 37."""
+    as_stored = struct.pack("<HBBI", 8, 0, 0x10, 37)  # a decimal integer, in the binary XML
+    assert MANIFEST.count(as_stored) == 1
+    return MANIFEST.replace(as_stored, struct.pack("<HBBI", 8, 0, 0x10, code))
 COMMIT = "a1b2f78f1a03d1b8dcc08a20e5fa1aa3aeb16604"
 
 
@@ -347,6 +354,55 @@ class InspectTest(unittest.TestCase):
         path = self.apk(with_block(archive(files), [(apkcheck.V2, b"\x05\x00\x00"), (apkcheck.V3, signature(b"c"))]))
         failed = self.failures(apkcheck.inspect(path, apksigner=self.apksigner("0" * 64)))
         self.assertEqual(failed, ["the signatures in the signing block cannot be read"])
+
+    def release(self, name, code=37, certificate=b"the project's certificate"):
+        files = dict(FILES, **{"AndroidManifest.xml": manifest_with_code(code), "META-INF/MANIFEST.MF": b"m",
+                               "META-INF/CERT.SF": b"sf", "META-INF/CERT.RSA": b"rsa"})
+        blocks = [(apkcheck.V2, signature(certificate)), (apkcheck.V3, signature(certificate))]
+        path = Path(self.folder.name) / name
+        path.write_bytes(with_block(archive(files), blocks))
+        return path, hashlib.sha256(certificate).hexdigest()
+
+    def test_an_update_of_the_last_release_has_its_certificate_and_a_higher_version_code(self):
+        last, digest = self.release("anoterm-0.22.0.apk", code=37)
+        new, _ = self.release("new.apk", code=38)
+        results = apkcheck.inspect(new, certificate=digest, apksigner=self.apksigner(digest), updates=last)
+        self.assertEqual(self.failures(results), [])
+        self.assertIn((True, "an update of the last release, 0.22.0 (37): the same certificate "
+                             "and a higher version code"), results)
+
+    def test_a_version_code_that_was_not_raised_is_no_update(self):
+        last, digest = self.release("anoterm-0.22.0.apk", code=38)
+        for code in (38, 37):
+            new, _ = self.release("new.apk", code=code)
+            failed = self.failures(apkcheck.inspect(new, certificate=digest, apksigner=self.apksigner(digest), updates=last))
+            self.assertEqual(failed, [f"its version code, {code}, is not higher than that of the last release, "
+                                      "0.22.0 (38): neither Android nor an app catalog would take it for an update. "
+                                      "Raise versionCode in app/build.gradle.kts"])
+
+    def test_another_key_than_the_last_release_is_no_update(self):
+        last, theirs = self.release("anoterm-0.22.0.apk", code=37, certificate=b"the key people have")
+        new, mine = self.release("new.apk", code=38)
+        failed = self.failures(apkcheck.inspect(new, certificate=mine, apksigner=self.apksigner(mine), updates=last))
+        self.assertEqual(failed, [f"the last release, 0.22.0 (37), is signed with the certificate {theirs}, and this "
+                                  f"APK with {mine}: nobody who has the app could install it as an update"])
+
+    def test_a_last_release_that_cannot_be_read_is_said(self):
+        new, digest = self.release("new.apk", code=38)
+        notes = Path(self.folder.name) / "anoterm-0.22.0.apk"
+        notes.write_text("not an APK")
+        failed = self.failures(apkcheck.inspect(new, certificate=digest, apksigner=self.apksigner(digest), updates=notes))
+        self.assertEqual(len(failed), 1)
+        self.assertIn("could not be compared with the last release: anoterm-0.22.0.apk cannot be read as an APK", failed[0])
+        missing = Path(self.folder.name) / "gone.apk"
+        failed = self.failures(apkcheck.inspect(new, certificate=digest, apksigner=self.apksigner(digest), updates=missing))
+        self.assertIn("could not be compared with the last release", failed[0])
+
+    def test_another_app_is_no_last_release(self):
+        new = dict(apkcheck.describe(self.release("new.apk", code=38)[0]))
+        other = dict(new, package="org.example.other", path="/x/other.apk")
+        self.assertEqual(apkcheck.as_update(new, other),
+                         [(False, "other.apk is org.example.other, another app, so it is no last release of this one")])
 
     def test_the_dependency_list_for_google_is_refused(self):
         path, digest = self.signed(extra=[(0x504B4453, b"encrypted")])

@@ -1,24 +1,28 @@
 name: Release
 
-# Makes a release of the version on main: builds the APK from scratch, signs it
-# with the project's key, checks the result and leaves a draft release for the
-# owner to publish. The checks are in tools/release; the one-time set-up of the
-# key is in docs/RELEASE_SIGNING.md.
+# Makes a release of the version on main: builds the APK from scratch, rehearses
+# the release with a throwaway key, signs the APK with the project's key, checks
+# the result and leaves a draft release for the owner to publish. The checks are
+# in tools/release; the one-time set-up of the key is in docs/RELEASE_SIGNING.md.
 #
 # Run it by hand: Actions, Release, Run workflow.
 #
 #   rehearsal  Everything except the real key and the release itself. The APK is
-#              signed with a key made for the run, checked, and not kept.
-#   draft      On main only. The key comes from the secrets of the environment
-#              "release". The result is a draft release, which nobody but the
-#              owner sees until they press "Publish release".
+#              signed with a key made for the run, checked, installed on
+#              emulators over the last release, started there, and not kept.
+#   draft      On main only. The same rehearsal first, and only when all of it
+#              passed: the key from the secrets of the environment "release",
+#              and a draft release, which nobody but the owner sees until they
+#              press "Publish release".
 #
 # A rehearsal also runs by itself when the release tooling or the build file
 # changes on a claude/ branch.
 #
-# The key is only ever present in the job "draft", and that job does not run
-# Gradle: it is handed the unsigned APK that the job "build" made, and signs it
-# with apksigner. Nothing a build plugin or a dependency does can reach the key.
+# The key is only ever present in the job "draft". That job runs neither Gradle
+# nor an emulator, nor any action from outside GitHub's own: it is handed the
+# unsigned APK that the job "build" made, and signs it with apksigner. Nothing a
+# build plugin, a dependency or an emulator image does can reach the key. What
+# the emulators are given is the same build under the run's throwaway key.
 
 on:
   workflow_dispatch:
@@ -103,11 +107,10 @@ jobs:
   rehearse-workflow:
     name: Rehearsal of this workflow (signed after the build)
     needs: build
-    if: ${{ github.event_name == 'push' || inputs.mode == 'rehearsal' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
-      APK: anoterm-${{ needs.build.outputs.name }}.apk
+      APK: apks/anoterm-${{ needs.build.outputs.name }}.apk
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -120,17 +123,40 @@ jobs:
         with:
           name: unsigned-apk
           path: unsigned
-      - name: Sign with a key made for this run
+      - name: Sign with keys made for this run
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          mkdir -p apks published
           export STORE_PASSWORD="$(openssl rand -hex 16)"
-          export KEY_PASSWORD="$STORE_PASSWORD" KEY_ALIAS=rehearsal KEYSTORE="$RUNNER_TEMP/rehearsal.jks"
-          keytool -genkeypair -keystore "$KEYSTORE" -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 \
-            -validity 2 -dname "CN=AnoTerm rehearsal, O=not for release" \
-            -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD
-          keytool -exportcert -keystore "$KEYSTORE" -alias "$KEY_ALIAS" \
+          export KEY_PASSWORD="$STORE_PASSWORD" KEY_ALIAS=rehearsal
+          key() {  # a key of the kind the project's is, kept until the job ends
+            keytool -genkeypair -keystore "$RUNNER_TEMP/$1.jks" -alias "$KEY_ALIAS" -keyalg RSA -keysize 4096 \
+              -validity 2 -dname "CN=$2, O=not for release" \
+              -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD
+          }
+          key rehearsal "AnoTerm rehearsal"
+          key other "AnoTerm rehearsal (another key)"
+          keytool -exportcert -keystore "$RUNNER_TEMP/rehearsal.jks" -alias "$KEY_ALIAS" \
             -storepass:env STORE_PASSWORD -file "$RUNNER_TEMP/rehearsal.der"
           echo "CERTIFICATE=$(sha256sum "$RUNNER_TEMP/rehearsal.der" | cut -c1-64)" >> "$GITHUB_ENV"
-          bash tools/release/sign.sh unsigned/app-release-unsigned.apk "$APK"
+
+          KEYSTORE="$RUNNER_TEMP/rehearsal.jks" bash tools/release/sign.sh unsigned/app-release-unsigned.apk "$APK"
+
+          # For the emulators. The same build under another key, which Android has to
+          # refuse as an update, and the last release under the run's key, which the
+          # new APK has to install over. (Its real signature is the project's, and no
+          # rehearsal has that key.)
+          KEYSTORE="$RUNNER_TEMP/other.jks" GITHUB_ACTIONS=false \
+            bash tools/release/sign.sh unsigned/app-release-unsigned.apk apks/other-key.apk
+          if gh release download --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir published; then
+            last="$(find published -name '*.apk' | sort | head -n 1)"
+            echo "the last release: $last"
+            KEYSTORE="$RUNNER_TEMP/rehearsal.jks" GITHUB_ACTIONS=false \
+              bash tools/release/sign.sh "$last" apks/last-release.apk
+          else
+            echo "::notice title=No release to update::No release with an APK was found, so the emulators try a clean install."
+          fi
       - name: Check the signed APK
         run: >
           python3 tools/release/apkcheck.py "$APK" --certificate "$CERTIFICATE"
@@ -152,6 +178,61 @@ jobs:
             echo
             python3 tools/release/release.py --print notes
           } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rehearsal-apks
+          path: apks
+          if-no-files-found: error
+          retention-days: 1
+
+  rehearse-device:
+    # The release build is the minified one, and nothing else ever runs it. Here
+    # Android installs it over the last release, as the update it is going to
+    # be, and it has to start. tools/release/ondevice.py says what is looked at.
+    name: Rehearsal on Android ${{ matrix.android }} (over the last release, and started)
+    needs: [build, rehearse-workflow]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: 24, android: "7.0" } # the oldest Android the app runs on
+          - { api: 34, android: "14" }
+    env:
+      APK: apks/anoterm-${{ needs.build.outputs.name }}.apk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rehearsal-apks
+          path: apks
+      - name: What there is to try
+        run: |
+          ls -l apks
+          if [ -f apks/last-release.apk ]; then echo "OVER=--over apks/last-release.apk" >> "$GITHUB_ENV"; fi
+          if [ -f apks/other-key.apk ]; then echo "FOREIGN=--foreign apks/other-key.apk" >> "$GITHUB_ENV"; fi
+      - name: Let the emulator use hardware virtualisation
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install it over the last release and start it
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api }}
+          target: default
+          arch: x86_64
+          cores: 3
+          ram-size: 3072M
+          disable-animations: true
+          script: python3 tools/release/ondevice.py "$APK" $OVER $FOREIGN
 
   rehearse-owner:
     name: Rehearsal of the owner's command (signed by the build)
@@ -171,7 +252,9 @@ jobs:
 
   draft:
     name: Sign with the project's key and draft the release
-    needs: build
+    # Only after the rehearsal: the same unsigned APK, under a throwaway key, has
+    # passed every check and has run on the emulators.
+    needs: [build, rehearse-workflow, rehearse-device]
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'draft' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -193,13 +276,23 @@ jobs:
         with:
           name: unsigned-apk
           path: unsigned
-      - name: No release of this version yet, not even a draft
+      - name: No release of this version yet, and the last release to compare with
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' | grep -qxF "v$NAME"; then
+          # If GitHub cannot be asked, the step stops here, and so does the release.
+          releases="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
+          if jq -e --arg tag "v$NAME" 'any(.[]; .tag_name == $tag)' <<< "$releases" > /dev/null; then
             echo "::error title=The release stopped::A release or a draft v$NAME is already there. Publish it or delete it first."
             exit 1
+          fi
+          published="$(jq -r '[.[] | select((.draft or .prerelease) | not)][0] | [.assets[]? | select(.name | endswith(".apk"))][0].name // empty' <<< "$releases")"
+          if [ -n "$published" ]; then
+            mkdir -p published
+            gh release download --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir published
+            echo "LAST=$(find published -name '*.apk' | sort | head -n 1)" >> "$GITHUB_ENV"
+          else
+            echo "::notice title=Nothing to compare with::No release with an APK has been published, so this APK is not compared with one."
           fi
       - name: The key
         env:
@@ -227,11 +320,11 @@ jobs:
         env:
           # Optional: words that must not be inside, such as a name. Separated by commas.
           ANOTERM_RELEASE_FORBID: ${{ secrets.ANOTERM_RELEASE_FORBID }}
-        run: >
-          python3 tools/release/apkcheck.py "$APK" --certificate project
-          --version-name "$NAME"
-          --version-code "${{ needs.build.outputs.code }}"
-          --revision "$GITHUB_SHA"
+        run: |
+          python3 tools/release/apkcheck.py "$APK" --certificate project \
+            --version-name "$NAME" \
+            --version-code "${{ needs.build.outputs.code }}" \
+            --revision "$GITHUB_SHA" ${LAST:+--updates "$LAST"}
       - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}

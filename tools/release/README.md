@@ -18,7 +18,8 @@ python3 tools/release/release.py
    at the commit GitHub has. `CHANGELOG.md` has to start with the version in
    `app/build.gradle.kts`. The version must not have been released.
 2. **Build**, from scratch: `./gradlew clean assembleRelease` without caches.
-3. **Check the APK** with `apkcheck.py` (below).
+3. **Check the APK** with `apkcheck.py` (below), also against the APK of the
+   last release, which `gh` fetches: the same certificate, a higher version code.
 4. **The release**: `build/release/anoterm-X.Y.Z.apk`, the release's text made
    from the changelog section, and a **draft** release created with
    [`gh`](https://cli.github.com/) on the commit that was built.
@@ -44,13 +45,38 @@ same on GitHub's machines.
 
 - **rehearsal** needs nothing. It builds, signs with a throwaway key both ways
   (after the build, as the workflow does, and by the build, as `release.py`
-  does), checks the results, and shows what the release would say.
+  does), checks the results, tries the APK on emulators (below), and shows
+  what the release would say.
 - **draft** runs on main only and needs the key stored as secrets of an
-  environment named `release`. It ends with a draft release.
+  environment named `release`. It goes through the rehearsal first, and signs
+  with the project's key only when all of it passed. It ends with a draft
+  release.
 
-The key is only present in the job that signs, and that job does not run
-Gradle: it is handed the unsigned APK and signs it with `sign.sh`, in the way
-the build's own signing would have.
+The key is only present in the job that signs. That job runs neither Gradle
+nor an emulator: it is handed the unsigned APK and signs it with `sign.sh`, in
+the way the build's own signing would have.
+
+## On a device
+
+The release build is the minified one, and nothing else in the repository ever
+runs it. `ondevice.py` does, on whatever device `adb` reaches:
+
+```bash
+python3 tools/release/ondevice.py NEW.apk --over LAST-RELEASE.apk --foreign OTHER-KEY.apk
+```
+
+1. installs the last release and starts it once
+2. installs the new APK over it, as an update, and asks Android which version
+   it has now
+3. starts it, looks after a while that it is still running and has not
+   crashed, stops it and starts it again
+4. offers the same build signed with another key, which Android has to refuse
+
+The workflow runs this on emulators with Android 7.0, the oldest the app
+supports, and Android 14. No rehearsal has the project's key, so the last
+release is signed again with the run's throwaway key first; what is inside it
+stays what was published. It removes the app from the device before it starts:
+use an emulator, not a phone whose copy of the app holds anything.
 
 ## What `apkcheck.py` looks at
 
@@ -60,6 +86,9 @@ Everything is read from the APK itself:
 - not debuggable, not test-only
 - one signer, schemes v1, v2 and v3, and the certificate `README.md` publishes
   (verifying the signature needs `apksigner` from the Android SDK's build tools)
+- with `--updates LAST-RELEASE.apk`: the same certificate as that APK, and a
+  higher version code, without which neither Android nor an app catalog takes
+  it for an update
 - nothing in the signing block but signatures and padding
 - the commit recorded in the APK is the commit being released
 - what is stored uncompressed sits where Android wants it

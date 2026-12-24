@@ -14,7 +14,8 @@ It does, in order, what is easy to get wrong by hand:
     GitHub has, that CHANGELOG.md starts with the version in the build file,
     and that this version has not been released before
  2. builds from that commit, from scratch
- 3. reads the result back with apkcheck.py: version, signature, certificate
+ 3. reads the result back with apkcheck.py: version, signature, certificate,
+    and that it can be the update of the last release, whose APK it fetches
  4. names the APK, writes the release's text from the changelog, and creates
     the release as a draft with `gh` (GitHub's command line), on the commit
     that was built
@@ -175,7 +176,7 @@ def throwaway_key(folder):
     environment = dict(os.environ, REHEARSAL_PASSWORD=password)
     made = subprocess.run(
         [keytool, "-genkeypair", "-keystore", str(store), "-alias", alias, "-keyalg", "RSA",
-         "-keysize", "2048", "-validity", "2", "-dname", "CN=AnoTerm rehearsal, O=not for release",
+         "-keysize", "4096", "-validity", "2", "-dname", "CN=AnoTerm rehearsal, O=not for release",
          "-storepass:env", "REHEARSAL_PASSWORD", "-keypass:env", "REHEARSAL_PASSWORD"],
         env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True,
     )
@@ -248,6 +249,20 @@ def build(root, extra):
     raise Stop(f"the build finished without {OUTPUT}/app-release.apk")
 
 
+def last_release(root, gh):
+    """The APK of the last published release, fetched to compare the new one with.
+
+    None when it cannot be had: no `gh` here, or nothing has been released yet.
+    """
+    if not gh:
+        return None
+    folder = Path(root) / "build" / "release" / "last"
+    shutil.rmtree(str(folder), ignore_errors=True)
+    done = run([gh, "release", "download", "--pattern", "*.apk", "--dir", folder], root)
+    found = sorted(folder.glob("*.apk")) if done.returncode == 0 else []
+    return found[0] if found else None
+
+
 def by_hand(repo, name, apk, notes):
     where = f"https://github.com/{repo}/releases/new" if repo else "the repository's Releases page, Draft a new release"
     return (
@@ -310,10 +325,14 @@ def main(argv=None):
         print("\n3/4  Checking the APK")
         forbid = [w for w in os.environ.get("ANOTERM_RELEASE_FORBID", "").split(",") if w.strip()]
         forbid.append(str(Path.home()))
+        last = last_release(root, gh)
         checks = apkcheck.inspect(
             built, certificate=project.certificate(root), version_name=name,
-            version_code=code, revision=commit, forbid=forbid,
+            version_code=code, revision=commit, forbid=forbid, updates=last,
         )
+        if last is None:
+            checks.append((True, "(not compared with the last release's APK: " +
+                           ("`gh` found no release with one)" if gh else "that needs `gh`)")))
         if not apkcheck.report(built, checks):
             raise Stop("this APK must not be released: see FAIL above. Nothing was published")
 

@@ -13,6 +13,8 @@ the build that made it:
   - its signing block holds signatures and padding and nothing else. The
     Android Gradle plugin would otherwise add a list of the app's dependencies
     there, encrypted so that only Google can read it
+  - it can be the update of the last release: the same certificate as that
+    APK, and a higher version code (--updates, given the last release's APK)
   - the commit recorded in it is the commit being released
   - what it stores uncompressed sits where Android wants it, so that it installs
   - no path below somebody's home directory ended up inside
@@ -20,6 +22,7 @@ the build that made it:
 Usage:
 
     apkcheck.py APK --certificate project --version-name 0.22.1 --version-code 38
+    apkcheck.py APK --certificate project --updates anoterm-0.22.0.apk
     apkcheck.py APK --unsigned
     apkcheck.py APK --certificate <64 hex digits>     (a rehearsal's own key)
 
@@ -325,6 +328,42 @@ def contents(path):
     return total.hexdigest()
 
 
+def describe(path):
+    """What an APK says about itself: the app, the version, whose certificate signed it."""
+    data = Path(path).read_bytes()
+    try:
+        with zipfile.ZipFile(path) as archive:
+            about = manifest(archive.read("AndroidManifest.xml"))
+        signers = {
+            digest for ident, value in signing_block(data) if ident in (V2, V3) for digest in certificates(value)
+        }
+    except (ApkError, zipfile.BadZipFile, KeyError, struct.error, IndexError) as error:
+        raise ApkError(f"{Path(path).name} cannot be read as an APK: {error}") from None
+    return {
+        "path": str(path), "package": about["package"], "name": about["version_name"],
+        "code": about["version_code"], "min_sdk": about["min_sdk"], "certificates": sorted(signers),
+        "label": f"{about['version_name']} ({about['version_code']})",
+    }
+
+
+def as_update(new, last):
+    """[(passed, sentence)]: can `new` go out as the update of `last`? Both are from describe()."""
+    if last["package"] != new["package"]:
+        return [(False, f"{Path(last['path']).name} is {last['package']}, another app, so it is no last release of this one")]
+    found = []
+    if not last["certificates"] or last["certificates"] != new["certificates"]:
+        found.append((False, f"the last release, {last['label']}, is signed with the certificate "
+                             f"{', '.join(last['certificates']) or 'none'}, and this APK with "
+                             f"{', '.join(new['certificates']) or 'none'}: nobody who has the app could "
+                             "install it as an update"))
+    if new["code"] is None or last["code"] is None or new["code"] <= last["code"]:
+        found.append((False, f"its version code, {new['code']}, is not higher than that of the last release, "
+                             f"{last['label']}: neither Android nor an app catalog would take it for an update. "
+                             f"Raise versionCode in {project.BUILD_FILE}"))
+    return found or [(True, f"an update of the last release, {last['label']}: the same certificate "
+                            "and a higher version code")]
+
+
 def forbidden(archive, words):
     """[(file in the APK, word)] for every given word found, in either encoding."""
     found = []
@@ -340,8 +379,8 @@ def forbidden(archive, words):
 
 
 def inspect(path, unsigned=False, certificate=None, version_name=None, version_code=None,
-            revision=None, apksigner=None, forbid=(), package=project.PACKAGE):
-    """[(passed, sentence)] for one APK."""
+            revision=None, apksigner=None, forbid=(), package=project.PACKAGE, updates=None):
+    """[(passed, sentence)] for one APK. `updates` is the path of the last release's APK."""
     results = []
 
     def say(passed, text):
@@ -426,6 +465,12 @@ def inspect(path, unsigned=False, certificate=None, version_name=None, version_c
                 else:
                     say(True, f"certificate {inside[0]} (not compared with anything)")
 
+    if updates and not unsigned:
+        try:
+            results.extend(as_update(describe(path), describe(updates)))
+        except (ApkError, OSError) as error:
+            say(False, f"could not be compared with the last release: {error}")
+
     extra = [ident for ident, _ in blocks if ident not in ALLOWED_BLOCKS]
     if blocks or not unsigned:
         say(not extra, "the signing block holds signatures and padding only" if not extra else
@@ -487,6 +532,9 @@ def main(argv=None):
     parser.add_argument("--version-name")
     parser.add_argument("--version-code", type=int)
     parser.add_argument("--revision", help="the commit the APK must have been built from")
+    parser.add_argument("--updates", metavar="LAST-RELEASE.apk",
+                        help="the APK of the last release: this one must be signed with the same "
+                             "certificate and have a higher version code")
     parser.add_argument("--apksigner", help="path of apksigner, if it is not found by itself")
     parser.add_argument("--forbid", action="append", default=[],
                         help="a word that must not occur inside (may be given more than once)")
@@ -504,7 +552,7 @@ def main(argv=None):
     results = inspect(
         args.apk, unsigned=args.unsigned, certificate=certificate,
         version_name=args.version_name, version_code=args.version_code,
-        revision=args.revision, apksigner=args.apksigner, forbid=forbid,
+        revision=args.revision, apksigner=args.apksigner, forbid=forbid, updates=args.updates,
     )
     return 0 if report(args.apk, results) else 1
 
