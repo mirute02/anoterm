@@ -23,8 +23,9 @@ python3 tools/release/release.py
    from the changelog section, and a **draft** release created with
    [`gh`](https://cli.github.com/) on the commit that was built.
 
-A draft is visible to the owner only. Install its APK over the app on a phone,
-then press "Publish release". The tag is created at that moment.
+A draft is visible only to people who can write to the repository. Install its
+APK over the app on a phone, then press "Publish release". The tag is created
+at that moment.
 
 | | |
 | --- | --- |
@@ -71,6 +72,11 @@ python3 tools/release/apkcheck.py anoterm-0.22.1.apk --certificate project
 ```
 
 checks any APK against the project's certificate, a downloaded one included.
+
+Its first lines give two SHA-256 values: one of the APK file, and one of the
+files inside it with the signature's own files left out. The second is the
+same for every APK built from the same source with the same tools, whoever
+signed it, so it is the value to compare a build of your own against.
 
 ## Tests
 

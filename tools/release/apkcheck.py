@@ -318,6 +318,24 @@ def misplaced(path, archive):
     return found
 
 
+SIGNATURE_FILE = re.compile(r"META-INF/([^/]+\.(SF|RSA|DSA|EC)|MANIFEST\.MF)$")
+
+
+def contents(path):
+    """One SHA-256 over every file in the APK, the signature's own files apart.
+
+    Two APKs built from the same source with the same tools give the same
+    value, whichever key signed them and however they were signed. It is how
+    a build made elsewhere is compared with a published one.
+    """
+    total = hashlib.sha256()
+    with zipfile.ZipFile(path) as archive:
+        for name in sorted(archive.namelist()):
+            if not SIGNATURE_FILE.match(name):
+                total.update(name.encode("utf-8") + b"\0" + hashlib.sha256(archive.read(name)).digest())
+    return total.hexdigest()
+
+
 def forbidden(archive, words):
     """[(file in the APK, word)] for every given word found, in either encoding."""
     found = []
@@ -367,9 +385,7 @@ def inspect(path, unsigned=False, certificate=None, version_name=None, version_c
     flags = [name for name, key in (("debuggable", "debuggable"), ("test-only", "test_only")) if about[key]]
     say(not flags, "it is " + " and ".join(flags) if flags else "not debuggable, not test-only")
 
-    signature_files = sorted(
-        n for n in names if re.match(r"META-INF/[^/]+\.(SF|RSA|DSA|EC)$", n)
-    )
+    signature_files = sorted(n for n in names if SIGNATURE_FILE.match(n) and not n.endswith(".MF"))
     if unsigned:
         signed = bool(blocks) or bool(signature_files)
         say(not signed, "it carries a signature, and should not yet" if signed else "unsigned, as expected here")
@@ -453,6 +469,10 @@ def annotation(level, title, text):
 def report(path, results, out=sys.stdout):
     data = Path(path).read_bytes()
     lines = [f"{Path(path).name}: {len(data):,} bytes, SHA-256 {hashlib.sha256(data).hexdigest()}"]
+    try:
+        lines.append(f"  the files inside, signature apart: SHA-256 {contents(path)}")
+    except (zipfile.BadZipFile, KeyError, OSError):
+        pass
     lines += [f"  {'ok  ' if passed else 'FAIL'}  {text}" for passed, text in results]
     print("\n".join(lines), file=out)
     passed = all(ok for ok, _ in results)

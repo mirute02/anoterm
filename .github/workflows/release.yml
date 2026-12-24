@@ -10,8 +10,8 @@ name: Release
 #   rehearsal  Everything except the real key and the release itself. The APK is
 #              signed with a key made for the run, checked, and not kept.
 #   draft      On main only. The key comes from the secrets of the environment
-#              "release". The result is a draft release, which only the owner
-#              sees until they press "Publish release".
+#              "release". The result is a draft release, which nobody but the
+#              owner sees until they press "Publish release".
 #
 # A rehearsal also runs by itself when the release tooling or the build file
 # changes on a claude/ branch.
@@ -224,6 +224,9 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/release.jks"
       - name: Check the signed APK
+        env:
+          # Optional: words that must not be inside, such as a name. Separated by commas.
+          ANOTERM_RELEASE_FORBID: ${{ secrets.ANOTERM_RELEASE_FORBID }}
         run: >
           python3 tools/release/apkcheck.py "$APK" --certificate project
           --version-name "$NAME"

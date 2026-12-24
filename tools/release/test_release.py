@@ -345,6 +345,18 @@ class InspectTest(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertTrue(found[0].startswith("resources.arsc is compressed"))
 
+    def test_the_files_inside_compare_equal_however_the_apk_was_signed(self):
+        files = dict(FILES, **{apkcheck.VCS_INFO: vcs_info(COMMIT)})
+        unsigned = self.apk(archive(files))
+        plain = apkcheck.contents(unsigned)
+        v1 = {"META-INF/MANIFEST.MF": b"Manifest-Version: 1.0\n", "META-INF/CERT.SF": b"sf", "META-INF/CERT.RSA": b"rsa"}
+        signed = self.apk(with_block(archive(dict(files, **v1)), [(apkcheck.V2, signature(b"a key"))]))
+        self.assertEqual(apkcheck.contents(signed), plain)
+        changed = self.apk(archive(dict(files, **{"classes.dex": FILES["classes.dex"] + b"\x01"})))
+        self.assertNotEqual(apkcheck.contents(changed), plain)
+        added = self.apk(archive(dict(files, **{"assets/extra.txt": b""})))
+        self.assertNotEqual(apkcheck.contents(added), plain)
+
     def test_on_github_the_report_is_also_an_annotation(self):
         path, digest = self.signed()
         results = apkcheck.inspect(path, certificate=digest, apksigner=self.apksigner(digest))
@@ -354,6 +366,7 @@ class InspectTest(unittest.TestCase):
         last = out.getvalue().splitlines()[-1]
         self.assertTrue(last.startswith("::notice title=The APK%2C checked::app.apk: "))
         self.assertIn("%0A  ok    not debuggable, not test-only%0A", last)
+        self.assertIn("%0A  the files inside, signature apart: SHA-256 ", last)
 
     def test_a_file_that_is_not_an_apk_is_refused(self):
         for data in (b"not a zip", archive({"classes.dex": b""})):
