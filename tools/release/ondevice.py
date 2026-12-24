@@ -161,6 +161,16 @@ class Device:
                 return True
         return False
 
+    def gone(self, package, patience=6):
+        """Whether the app's process has ended, given a moment to."""
+        waited = 0
+        while self.running(package):
+            if waited >= patience:
+                return False
+            self.sleep(2)
+            waited += 2
+        return True
+
     def forget_crashes(self):
         self.adb("logcat", "-b", "crash", "-c", timeout=60)
 
@@ -250,15 +260,20 @@ def rehearse(device, new, old=None, foreign=None, wait=15):
 
     device.forget_crashes()
     trouble = device.start(package) or device.settles(package, wait)
-    if not trouble:
+    if trouble:
+        say(False, f"it does not start: {trouble}")
+    else:
         front = "" if device.in_front(package) else " (another window is in front of it)"
         device.stop(package)
-        device.forget_crashes()
-        again = device.start(package) or device.settles(package, wait)
-        say(not again, f"it starts, is still running after {wait} s{front}, and starts again after being stopped"
-            if not again else f"it starts once, but not again after being stopped: {again}")
-    else:
-        say(False, f"it does not start: {trouble}")
+        if not device.gone(package):
+            # "Still running" has to be able to come out false, or it showed nothing above.
+            say(False, f"it starts and is listed as running after {wait} s, but also after being stopped: "
+                       "what this device says about running processes shows nothing")
+        else:
+            device.forget_crashes()
+            again = device.start(package) or device.settles(package, wait)
+            say(not again, f"it starts, is still running after {wait} s{front}, and starts again after being stopped"
+                if not again else f"it starts once, but not again after being stopped: {again}")
 
     if foreign:
         if foreign["certificates"] == new["certificates"]:

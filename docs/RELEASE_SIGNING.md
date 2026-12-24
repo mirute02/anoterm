@@ -50,13 +50,14 @@ Actions → Release → Run workflow で `draft` を選ぶ。ビルドと署名�
 （Android 7.0 と 14）で、前のリリースの上から更新として入れ、起動して、落ちないことを見る。
 リリース用のビルドは難読化されていて、ほかにこれを起動する検査は無い。`draft` は、これが
 全部通ったときだけ本物の鍵で署名する。Required reviewers を付けてある場合は、その時点で
-実行のページに Review deployments が出るので、そこで承認する。
+実行のページに Review deployments が出るので、そこで承認する。エミュレータは起動に失敗する
+ことがある。そのジョブだけが赤いときは、Re-run failed jobs でやり直せる。
 
 初回だけ、鍵を GitHub に預ける。**預けるのは自分の手で行う。鍵やパスワードを、チャットや
 AI エージェントに渡さない。**
 
-1. リポジトリの Settings → Environments → New environment で `release` を作り、
-   2 つの制限を付ける
+1. リポジトリの Settings → Environments → New environment で `release` を作り
+   （一覧にもう `release` があれば、それを開く）、2 つの制限を付ける
    - Deployment branches を「Selected branches and tags」にして、Add deployment branch or
      tag rule で `main`（Ref type は Branch）だけを加える。他のブランチのワークフローからは
      鍵を読めなくなる

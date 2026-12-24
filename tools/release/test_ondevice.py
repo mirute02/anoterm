@@ -38,10 +38,11 @@ class Emulated(ondevice.Device):
     of its starts crash: 1 is the first) and "dies" (starts and is then gone).
     """
 
-    def __init__(self, *known, sdk=34, release="14", pidof=True, resolves=True, lax=False):
+    def __init__(self, *known, sdk=34, release="14", pidof=True, resolves=True, lax=False, unstoppable=False):
         super().__init__("adb", sleep=self.sleeping)
         self.known = {Path(k["path"]).name: k for k in known}
         self.sdk, self.release, self.pidof, self.resolves, self.lax = sdk, release, pidof, resolves, lax
+        self.unstoppable = unstoppable
         self.app = None
         self.is_running = False
         self.crashes = []
@@ -131,7 +132,7 @@ class Emulated(ondevice.Device):
             self.start_command()
             return "  bash arg: -p\nEvents injected: 1\n## Network stats: elapsed time=20ms\n"
         if command.startswith("am force-stop "):
-            self.is_running = False
+            self.is_running = self.is_running and self.unstoppable
             return ""
         if command.startswith("pidof "):
             if not self.pidof:
@@ -225,6 +226,13 @@ class RehearseTest(unittest.TestCase):
         new = dict(NEW, dies=True)
         failed = self.failures(ondevice.rehearse(Emulated(new), new, wait=3))
         self.assertEqual(failed, ["it does not start: its process is gone, and the system recorded no crash"])
+
+    def test_a_device_on_which_nothing_ever_stops_running_shows_nothing(self):
+        device = Emulated(NEW, unstoppable=True)
+        failed = self.failures(ondevice.rehearse(device, NEW, wait=3))
+        self.assertEqual(failed, ["it starts and is listed as running after 3 s, but also after being stopped: "
+                                  "what this device says about running processes shows nothing"])
+        self.assertEqual(device.slept, 3 + 6)  # its time to start, and its moment to end
 
     def test_a_last_release_that_does_not_start_here_is_not_held_against_the_build(self):
         old = dict(OLD, crashes=[1])
