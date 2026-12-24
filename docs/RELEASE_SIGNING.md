@@ -42,15 +42,21 @@ main が出せる状態かを確かめ、一からビルドし、出来た APK �
 ### B. GitHub 上で
 
 Actions → Release → Run workflow で `draft` を選ぶ。ビルドと署名を GitHub のマシンで行い、
-下書きのリリースを作る。`rehearsal` は、鍵なしで同じ流れを試す。
+下書きのリリースを作る。`rehearsal` は、鍵なしで同じ流れを試す。Required reviewers を
+付けてある場合は、ビルドが済むと実行のページに Review deployments が出るので、そこで承認する。
 
 初回だけ、鍵を GitHub に預ける。**預けるのは自分の手で行う。鍵やパスワードを、チャットや
 AI エージェントに渡さない。**
 
-1. リポジトリの Settings → Environments → New environment で `release` を作る。
-   Deployment branches を「Selected branches and tags」にして、Add deployment branch or
-   tag rule で `main`（Ref type は Branch）だけを加える。こうすると、他のブランチの
-   ワークフローからは鍵を読めない
+1. リポジトリの Settings → Environments → New environment で `release` を作り、
+   2 つの制限を付ける
+   - Deployment branches を「Selected branches and tags」にして、Add deployment branch or
+     tag rule で `main`（Ref type は Branch）だけを加える。他のブランチのワークフローからは
+     鍵を読めなくなる
+   - Required reviewers に自分を入れる（Prevent self-review は付けない）。鍵を使うジョブは、
+     自分が Approve を押すまで始まらない。このリポジトリに書き込める道具（AI エージェントを
+     含む）がワークフローを書き換えても、押さない限り鍵には届かない。毎回 1 回押す手間は
+     増えるが、付けておくことをすすめる
 2. その環境の Environment secrets（Add environment secret）に 3 つ入れる
    - `ANOTERM_KEYSTORE_BASE64` — キーストアを base64 にした文字列
      （`base64 < ~/keys/anoterm-release-v2.jks` の出力）
