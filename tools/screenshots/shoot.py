@@ -348,9 +348,8 @@ def prepare_device(apk: str, locale: str) -> None:
     # the system restarts such an app without asking. It is read when the
     # configuration changes, which the next line makes happen.
     shell("settings put global hide_error_dialogs 1", check=False)
-    # The app is dark whatever the system is set to, but the clock and the icons
-    # in the status bar follow the system: with the system light they are drawn
-    # dark, on the app's dark bar. With the system dark they can be seen.
+    # The pictures are taken with the system set to dark. The app is dark either
+    # way; light_system() looks at the other case when the pictures are done.
     shell("cmd uimode night yes", check=False)
     shell("cmd overlay enable com.android.internal.systemui.navbar.gestural", check=False)
     time.sleep(12)
@@ -701,6 +700,60 @@ def pictures(grid: Grid | None) -> None:
     shot("debug-final")
 
 
+# ------------------------------------------------------------ light system
+
+
+def status_bar_ink(width: int, height: int, pixels: bytes) -> tuple[int, int]:
+    """How much of the status bar is drawn lighter, and how much darker, than the bar.
+
+    Counted on every second pixel of the band the clock and the icons sit in.
+    """
+    lumas = []
+    for y in range(round(height * 0.012), round(height * 0.045), 2):
+        row = y * width * 4
+        for x in range(0, width, 2):
+            at = row + x * 4
+            lumas.append((pixels[at] * 299 + pixels[at + 1] * 587 + pixels[at + 2] * 114) // 1000)
+    bar = sorted(lumas)[len(lumas) // 2]
+    lighter = sum(1 for value in lumas if value > bar + 60)
+    darker = sum(1 for value in lumas if value < bar - 12)
+    return lighter, darker
+
+
+def start_afresh() -> None:
+    shell(f"am start -W -n {ACTIVITY}")
+    time.sleep(6)
+    dismiss_system_dialogs(dump())
+
+
+def light_system() -> None:
+    """With the system set to light, the clock and the icons must still be readable.
+
+    The app is dark whatever the system is set to. It once left the status bar
+    to follow the system, which drew dark icons on the app's dark bar. How the
+    bar is drawn is decided when the app's screen is created, so the app is
+    stopped and started again here, with the system set to light.
+    """
+    shell(f"am force-stop {PKG}", check=False)
+    shell("cmd uimode night no", check=False)
+    time.sleep(4)
+    start_afresh()
+    shot("check-light-system")
+    lighter, darker = status_bar_ink(*raw_capture())
+    log(f"status bar with the system light: {lighter} points lighter than the bar, {darker} darker")
+
+    # The bar at the bottom is left to the system, which keeps its buttons
+    # readable. A picture of that, with three buttons instead of the gesture bar.
+    shell(f"am force-stop {PKG}", check=False)
+    shell("cmd overlay disable com.android.internal.systemui.navbar.gestural", check=False)
+    time.sleep(8)
+    start_afresh()
+    shot("check-light-three-buttons")
+
+    if lighter < 40:
+        raise RuntimeError("the clock and the icons in the status bar are not drawn light")
+
+
 def keep_logcat() -> None:
     text = adb("logcat", "-d", "-t", "3000", check=False).stdout.decode("utf-8", "replace")
     wanted = [line for line in text.split("\n") if re.search(r"AndroidRuntime|FATAL|ANR in|anoterm", line, re.I)]
@@ -733,6 +786,7 @@ def main() -> int:
             log(f"FAILED calibration: {error}")
             grid = None
         pictures(grid)
+        optional("light-system", light_system)
     except Exception as error:  # noqa: BLE001 - the record of the failure is the point
         log(f"STOPPED: {error}")
         status = 1

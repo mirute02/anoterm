@@ -20,8 +20,12 @@ someone's own phone, with their own hosts on it.
 The result is the run's `screenshots` artifact. Its `readme/` folder holds the
 files for `docs/images/`; the rest is there to debug a run that went wrong.
 
-The emulator's system theme is set to dark. The app is dark either way, but
-the clock and the icons in the status bar follow the system.
+The pictures are taken with the system set to dark. The app is dark either
+way, and when the pictures are done the run starts it once more with the
+system set to light and checks that the clock and the icons in the status bar
+are still drawn light: they once followed the system, dark on the app's dark
+bar. `check-light-system.png` is that screen, and `check-light-three-buttons.png`
+the same with a three-button navigation bar. The run fails if the check does.
 
 ## What the pictures show
 
