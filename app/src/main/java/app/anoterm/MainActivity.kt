@@ -2,8 +2,10 @@ package app.anoterm
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,6 +29,10 @@ import app.anoterm.theme.AnotermTheme
 import app.anoterm.ui.lock.AppLock
 import kotlinx.coroutines.launch
 
+// enableEdgeToEdge() が API 28 以下でナビゲーションバーに敷く背景色。ライブラリの既定の
+// ダーク用と同じ値。29 以上では使われず、3 ボタンのときの下地はシステムが描く。
+private val NavigationBarScrim = Color.argb(0x80, 0x1b, 0x1b, 0x1b)
+
 class MainActivity : AppCompatActivity() {
 
   // Android 13+ で FG Service の常駐通知を出すには POST_NOTIFICATIONS の runtime 許可が必要。
@@ -36,7 +42,15 @@ class MainActivity : AppCompatActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    enableEdgeToEdge()
+    // 配色は端末の設定によらず常にダーク（AnotermTheme）。引数なしの enableEdgeToEdge() は
+    // システムバーの描き方を端末のライト / ダークから決めるので、端末がライトだと
+    // ステータスバーは暗いアイコンが暗い背景に載って時計も電池も読めず、3 ボタンの
+    // ナビゲーションバーは白い帯になる。スタイルは既定のまま、「ダークか」の判定にだけ
+    // 常に true を返して、端末がダークのときと同じ描き方に固定する。
+    enableEdgeToEdge(
+        statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { true },
+        navigationBarStyle = SystemBarStyle.auto(NavigationBarScrim, NavigationBarScrim) { true },
+    )
     maybeRequestNotificationPermission()
     observeSecureScreen()
     setContent {

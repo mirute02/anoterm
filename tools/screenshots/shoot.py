@@ -348,9 +348,8 @@ def prepare_device(apk: str, locale: str) -> None:
     # the system restarts such an app without asking. It is read when the
     # configuration changes, which the next line makes happen.
     shell("settings put global hide_error_dialogs 1", check=False)
-    # The app is dark whatever the system is set to, but the clock and the icons
-    # in the status bar follow the system: with the system light they are drawn
-    # dark, on the app's dark bar. With the system dark they can be seen.
+    # The pictures are taken with the system set to dark. The app is dark either
+    # way; light_system() looks at the other case when the pictures are done.
     shell("cmd uimode night yes", check=False)
     shell("cmd overlay enable com.android.internal.systemui.navbar.gestural", check=False)
     time.sleep(12)
@@ -443,6 +442,17 @@ def attached() -> bool:
     return bool(tmux("list-clients", "-t", SESSION, check=False).strip())
 
 
+def first_connection_notice(root: ET.Element | None) -> bool:
+    """Presses OK on the notice the app shows when it first sees a host's key."""
+    if not matching(root, text=STR["first_seen_title"]):
+        return False
+    shot("debug-first-connection")
+    for ok in matching(root, text="OK")[:1]:
+        tap_node(ok)
+        time.sleep(1.5)
+    return True
+
+
 def connect() -> None:
     wait_until("the saved host in the list", host_rows, 15)
     shot("hosts")
@@ -460,17 +470,26 @@ def connect() -> None:
         if rows and time.time() - tapped_at > 10:
             tap_node(rows[0])  # again if the list is still there ten seconds later
             tapped_at = time.time()
-        elif matching(root, text=STR["first_seen_title"]):
-            shot("debug-first-connection")
-            ok = matching(root, text="OK")
-            if ok:
-                tap_node(ok[0])
+        elif first_connection_notice(root):
+            pass
         elif failed and matching(root, contains=failed):
             shot("missing-connection")
             dump(save_as="missing-connection")
             raise RuntimeError("the app reports that the connection failed")
         time.sleep(1)
-    time.sleep(4)
+    # The notice about the host's key can come up a moment after the session is
+    # attached, and it then covers the terminal. So the terminal has to be seen
+    # twice in a row, with nothing over it, before the run goes on.
+    seen = 0
+    for _ in range(12):
+        root = dump()
+        if first_connection_notice(root):
+            seen = 0
+        elif on_terminal(root):
+            seen += 1
+            if seen == 2:
+                break
+        time.sleep(1)
     size = tmux("display-message", "-p", "-t", PANE, "#{window_width}x#{window_height}").strip()
     log(f"attached: the terminal is {size}")
     dump(save_as="attached")
@@ -590,6 +609,9 @@ def ensure_terminal() -> None:
         dismiss_system_dialogs(root)
         if on_terminal(root):
             return
+        if first_connection_notice(root):
+            log("closed the notice about the host's key")
+            continue
         rows = host_rows(root)
         if rows:
             log("back on the host list; opening the terminal again")
@@ -701,6 +723,78 @@ def pictures(grid: Grid | None) -> None:
     shot("debug-final")
 
 
+# ------------------------------------------------------------ light system
+
+STATUS_BAND = (0.012, 0.045)  # where the clock and the icons sit, as shares of the height
+BUTTONS_BAND = (0.955, 0.995)  # where the three buttons of the navigation bar sit
+
+
+def band_ink(width: int, height: int, pixels: bytes, band: tuple[float, float]) -> tuple[int, int, int]:
+    """How bright a band of the screen is, and how much is drawn lighter and darker on it.
+
+    The first number is the band's own brightness, from 0 to 255: the one in the
+    middle of all its points. The other two count the points that are clearly
+    lighter and clearly darker than that. Every second pixel is a point.
+    """
+    lumas = []
+    for y in range(round(height * band[0]), round(height * band[1]), 2):
+        row = y * width * 4
+        for x in range(0, width, 2):
+            at = row + x * 4
+            lumas.append((pixels[at] * 299 + pixels[at + 1] * 587 + pixels[at + 2] * 114) // 1000)
+    bar = sorted(lumas)[len(lumas) // 2]
+    lighter = sum(1 for value in lumas if value > bar + 60)
+    darker = sum(1 for value in lumas if value < bar - 12)
+    return bar, lighter, darker
+
+
+def start_afresh() -> None:
+    shell(f"am start -W -n {ACTIVITY}")
+    time.sleep(6)
+    dismiss_system_dialogs(dump())
+
+
+def light_system() -> None:
+    """With the system set to light, the bars must still be drawn as for a dark app.
+
+    The app is dark whatever the system is set to. It once left both bars to
+    follow the system: dark icons on its dark status bar and, with three-button
+    navigation, a white bar under the screen. How the bars are drawn is decided
+    when the app's screen is created, so the app is stopped and started again
+    here, with the system set to light.
+    """
+    problems = []
+    shell(f"am force-stop {PKG}", check=False)
+    shell("cmd uimode night no", check=False)
+    time.sleep(4)
+    start_afresh()
+    shot("check-light-system")
+    bar, lighter, darker = band_ink(*raw_capture(), STATUS_BAND)
+    log(f"status bar with the system light: brightness {bar}, {lighter} points lighter, {darker} darker")
+    if lighter < 40:
+        problems.append("the clock and the icons in the status bar are not drawn light")
+
+    # The same with three buttons instead of the gesture bar.
+    shell(f"am force-stop {PKG}", check=False)
+    shell("cmd overlay disable com.android.internal.systemui.navbar.gestural", check=False)
+    time.sleep(8)
+    mode = shell("settings get secure navigation_mode", check=False).strip()
+    start_afresh()
+    shot("check-light-three-buttons")
+    if mode == "0":
+        bar, lighter, darker = band_ink(*raw_capture(), BUTTONS_BAND)
+        log(f"navigation bar with the system light: brightness {bar}, {lighter} points lighter, {darker} darker")
+        if bar > 110:
+            problems.append("the navigation bar is a light bar under the dark app")
+        elif lighter < 40:
+            problems.append("the buttons of the navigation bar are not drawn light")
+    else:
+        log(f"three-button navigation did not come on (navigation_mode={mode or 'unknown'}): not checked")
+
+    if problems:
+        raise RuntimeError("; ".join(problems))
+
+
 def keep_logcat() -> None:
     text = adb("logcat", "-d", "-t", "3000", check=False).stdout.decode("utf-8", "replace")
     wanted = [line for line in text.split("\n") if re.search(r"AndroidRuntime|FATAL|ANR in|anoterm", line, re.I)]
@@ -723,8 +817,10 @@ def main() -> int:
         log("no debug APK: run ./gradlew assembleDebug first")
         return 1
     status = 0
+    prepared = False
     try:
         prepare_device(apks[0], locale)
+        prepared = True
         add_host(SECRET)
         connect()
         try:
@@ -741,6 +837,10 @@ def main() -> int:
             dump(save_as="failed-run")
         except Exception as inner:  # noqa: BLE001
             log(f"could not record the failure: {inner}")
+    if prepared:
+        # Needs the installed app and nothing else, so it runs even when the
+        # pictures stopped half-way.
+        optional("light-system", light_system)
     try:
         keep_logcat()
     except Exception as error:  # noqa: BLE001

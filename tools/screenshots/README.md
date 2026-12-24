@@ -20,8 +20,14 @@ someone's own phone, with their own hosts on it.
 The result is the run's `screenshots` artifact. Its `readme/` folder holds the
 files for `docs/images/`; the rest is there to debug a run that went wrong.
 
-The emulator's system theme is set to dark. The app is dark either way, but
-the clock and the icons in the status bar follow the system.
+The pictures are taken with the system set to dark. The app is dark either
+way, and when the pictures are done the run starts it once more with the
+system set to light and checks that both system bars are still drawn as for a
+dark app: light icons in the status bar (`check-light-system.png`) and, with
+three-button navigation, a dark bar with light buttons under the screen
+(`check-light-three-buttons.png`). Both once followed the system: dark icons
+on the app's dark bar, and a white bar under it. The run fails if the check
+does, and the check is made even when the pictures could not be taken.
 
 ## What the pictures show
 
@@ -42,6 +48,11 @@ Nothing in the app is changed for it.
 
 On GitHub: Actions, Screenshots, Run workflow. Then download the artifact and
 copy `readme/*.png` over `docs/images/`.
+
+Run workflow also asks for the emulator's Android version, as an API level, and
+its system image. The pictures in the READMEs are from the default, level 34.
+Another level is for making the check above on that version; the pictures may
+not come out there.
 
 Look at every picture before committing it. A picture cannot be taken back out
 of a repository's history.
