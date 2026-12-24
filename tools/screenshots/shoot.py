@@ -702,14 +702,19 @@ def pictures(grid: Grid | None) -> None:
 
 # ------------------------------------------------------------ light system
 
+STATUS_BAND = (0.012, 0.045)  # where the clock and the icons sit, as shares of the height
+BUTTONS_BAND = (0.955, 0.995)  # where the three buttons of the navigation bar sit
 
-def status_bar_ink(width: int, height: int, pixels: bytes) -> tuple[int, int]:
-    """How much of the status bar is drawn lighter, and how much darker, than the bar.
 
-    Counted on every second pixel of the band the clock and the icons sit in.
+def band_ink(width: int, height: int, pixels: bytes, band: tuple[float, float]) -> tuple[int, int, int]:
+    """How bright a band of the screen is, and how much is drawn lighter and darker on it.
+
+    The first number is the band's own brightness, from 0 to 255: the one in the
+    middle of all its points. The other two count the points that are clearly
+    lighter and clearly darker than that. Every second pixel is a point.
     """
     lumas = []
-    for y in range(round(height * 0.012), round(height * 0.045), 2):
+    for y in range(round(height * band[0]), round(height * band[1]), 2):
         row = y * width * 4
         for x in range(0, width, 2):
             at = row + x * 4
@@ -717,7 +722,7 @@ def status_bar_ink(width: int, height: int, pixels: bytes) -> tuple[int, int]:
     bar = sorted(lumas)[len(lumas) // 2]
     lighter = sum(1 for value in lumas if value > bar + 60)
     darker = sum(1 for value in lumas if value < bar - 12)
-    return lighter, darker
+    return bar, lighter, darker
 
 
 def start_afresh() -> None:
@@ -727,31 +732,44 @@ def start_afresh() -> None:
 
 
 def light_system() -> None:
-    """With the system set to light, the clock and the icons must still be readable.
+    """With the system set to light, the bars must still be drawn as for a dark app.
 
-    The app is dark whatever the system is set to. It once left the status bar
-    to follow the system, which drew dark icons on the app's dark bar. How the
-    bar is drawn is decided when the app's screen is created, so the app is
-    stopped and started again here, with the system set to light.
+    The app is dark whatever the system is set to. It once left both bars to
+    follow the system: dark icons on its dark status bar and, with three-button
+    navigation, a white bar under the screen. How the bars are drawn is decided
+    when the app's screen is created, so the app is stopped and started again
+    here, with the system set to light.
     """
+    problems = []
     shell(f"am force-stop {PKG}", check=False)
     shell("cmd uimode night no", check=False)
     time.sleep(4)
     start_afresh()
     shot("check-light-system")
-    lighter, darker = status_bar_ink(*raw_capture())
-    log(f"status bar with the system light: {lighter} points lighter than the bar, {darker} darker")
+    bar, lighter, darker = band_ink(*raw_capture(), STATUS_BAND)
+    log(f"status bar with the system light: brightness {bar}, {lighter} points lighter, {darker} darker")
+    if lighter < 40:
+        problems.append("the clock and the icons in the status bar are not drawn light")
 
-    # The bar at the bottom is left to the system, which keeps its buttons
-    # readable. A picture of that, with three buttons instead of the gesture bar.
+    # The same with three buttons instead of the gesture bar.
     shell(f"am force-stop {PKG}", check=False)
     shell("cmd overlay disable com.android.internal.systemui.navbar.gestural", check=False)
     time.sleep(8)
+    mode = shell("settings get secure navigation_mode", check=False).strip()
     start_afresh()
     shot("check-light-three-buttons")
+    if mode == "0":
+        bar, lighter, darker = band_ink(*raw_capture(), BUTTONS_BAND)
+        log(f"navigation bar with the system light: brightness {bar}, {lighter} points lighter, {darker} darker")
+        if bar > 110:
+            problems.append("the navigation bar is a light bar under the dark app")
+        elif lighter < 40:
+            problems.append("the buttons of the navigation bar are not drawn light")
+    else:
+        log(f"three-button navigation did not come on (navigation_mode={mode or 'unknown'}): not checked")
 
-    if lighter < 40:
-        raise RuntimeError("the clock and the icons in the status bar are not drawn light")
+    if problems:
+        raise RuntimeError("; ".join(problems))
 
 
 def keep_logcat() -> None:
@@ -776,8 +794,10 @@ def main() -> int:
         log("no debug APK: run ./gradlew assembleDebug first")
         return 1
     status = 0
+    prepared = False
     try:
         prepare_device(apks[0], locale)
+        prepared = True
         add_host(SECRET)
         connect()
         try:
@@ -786,7 +806,6 @@ def main() -> int:
             log(f"FAILED calibration: {error}")
             grid = None
         pictures(grid)
-        optional("light-system", light_system)
     except Exception as error:  # noqa: BLE001 - the record of the failure is the point
         log(f"STOPPED: {error}")
         status = 1
@@ -795,6 +814,10 @@ def main() -> int:
             dump(save_as="failed-run")
         except Exception as inner:  # noqa: BLE001
             log(f"could not record the failure: {inner}")
+    if prepared:
+        # Needs the installed app and nothing else, so it runs even when the
+        # pictures stopped half-way.
+        optional("light-system", light_system)
     try:
         keep_logcat()
     except Exception as error:  # noqa: BLE001

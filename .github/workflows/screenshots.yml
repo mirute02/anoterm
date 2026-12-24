@@ -9,6 +9,13 @@ name: Screenshots
 
 on:
   workflow_dispatch:
+    inputs:
+      api-level:
+        description: "Android version of the emulator, as an API level (the READMEs' pictures are from 34)"
+        default: "34"
+      target:
+        description: "System image of the emulator: default, google_apis, ..."
+        default: "default"
   push:
     branches: ["claude/**"]
     paths:
@@ -63,8 +70,8 @@ jobs:
       - name: Take the pictures
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: 34
-          target: default
+          api-level: ${{ inputs.api-level || '34' }}
+          target: ${{ inputs.target || 'default' }}
           arch: x86_64
           profile: pixel_7
           cores: 3
