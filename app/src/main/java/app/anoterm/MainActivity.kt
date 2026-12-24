@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,7 +37,11 @@ class MainActivity : AppCompatActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    enableEdgeToEdge()
+    // 配色は端末の設定によらず常にダーク（AnotermTheme）。引数なしの enableEdgeToEdge() は
+    // ステータスバーのアイコン色を端末のライト / ダークから決めるので、端末がライトだと
+    // 暗いアイコンが暗い背景に載り、時計も電池も読めなくなる。ステータスバーは常に
+    // 明るいアイコンに固定する。ナビゲーションバーは既定のまま（システムがコントラストを保つ）。
+    enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
     maybeRequestNotificationPermission()
     observeSecureScreen()
     setContent {
