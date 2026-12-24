@@ -225,7 +225,13 @@ def find_apksigner(explicit=None, root=project.ROOT):
 
 
 def apksigner_report(tool, path, as_for_api=None):
-    """What `apksigner verify` says, as a dict.
+    """What `apksigner verify` says about an APK.
+
+    Only its verdict is relied on. Who signed is read from the APK's signing
+    block (certificates() above), because the wording of the report has changed
+    with every few versions of the tool: "Signer #1", "V3.0 Signer:",
+    "Signer (minSdkVersion=24, ...)". Where the report can be read, its
+    certificate is compared with the signing block's as a second opinion.
 
     The tool only looks at the schemes that the oldest Android the app runs on
     can use, so v1 is skipped for an app that needs Android 7.0. `as_for_api`
@@ -236,35 +242,18 @@ def apksigner_report(tool, path, as_for_api=None):
         [tool, "verify", "--verbose", "--print-certs", *older, str(path)],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
     )
-    lines = done.stdout.splitlines()
+    said = done.stdout.splitlines() + done.stderr.splitlines()
     report = {
-        "verifies": done.returncode == 0 and "Verifies" in lines,
-        "schemes": {}, "signers": None, "dn": None, "sha256": None, "certificates": [],
-        "errors": [l for l in done.stderr.splitlines() if l and not l.startswith("Picked up ")],
+        "verifies": done.returncode == 0, "dn": None, "certificates": [],
+        "errors": [l for l in said if l.startswith("ERROR")]
+        or [l for l in done.stderr.splitlines() if l and not l.startswith(("Picked up ", "WARNING"))],
     }
-    for line in lines:
-        scheme = re.match(r"Verified using (v[\d.]+) scheme .*: (true|false)$", line)
-        # A signer is "Signer #1" in older versions of the tool and
-        # "Signer (minSdkVersion=24, maxSdkVersion=2147483647)" in newer ones.
-        signer = re.match(r"Signer (?:#\d+|\(.*?\)) certificate (DN|SHA-256 digest): (.+)$", line)
-        if scheme:
-            report["schemes"][scheme.group(1)] = scheme.group(2) == "true"
-        elif line.startswith("Number of signers: "):
-            report["signers"] = int(line.split(": ", 1)[1])
-        elif signer and signer.group(1) == "DN":
+    for line in done.stdout.splitlines():
+        signer = re.match(r"(?!Source Stamp)[^:]*Signer.*? ?certificate (DN|SHA-256 digest): (.+)$", line)
+        if signer and signer.group(1) == "DN":
             report["dn"] = report["dn"] or signer.group(2)
-        elif signer:
-            digest = signer.group(2).strip().lower()
-            if digest not in report["certificates"]:
-                report["certificates"].append(digest)
-    if len(report["certificates"]) == 1:
-        report["sha256"] = report["certificates"][0]
-    elif report["verifies"]:
-        # Say what the tool printed, so that a format this does not know can be added.
-        said = [l for l in lines if "certificate" in l and "digest" not in l.replace("SHA-256 digest", "")]
-        report["errors"].append(
-            f"{len(report['certificates'])} signer certificates were read from the tool's report"
-            + (": " + " | ".join(said[:4]) if said else ", which names none"))
+        elif signer and signer.group(2).strip().lower() not in report["certificates"]:
+            report["certificates"].append(signer.group(2).strip().lower())
     return report
 
 
@@ -390,43 +379,52 @@ def inspect(path, unsigned=False, certificate=None, version_name=None, version_c
         signed = bool(blocks) or bool(signature_files)
         say(not signed, "it carries a signature, and should not yet" if signed else "unsigned, as expected here")
     else:
+        try:
+            signers = {ident: certificates(value) for ident, value in blocks if ident in (V2, V3)}
+        except (struct.error, IndexError):
+            signers = None
         tool = apksigner or find_apksigner()
-        if not tool:
+        if signers is None:
+            say(False, "the signatures in the signing block cannot be read")
+        elif not tool:
             say(False, "apksigner was not found, so the signature could not be verified. "
                        "It is in the Android SDK's build-tools folder: pass --apksigner PATH")
         else:
             report = apksigner_report(tool, path)
-            schemes = report["schemes"]
             if not report["verifies"]:
                 detail = "; ".join(report["errors"][:3]) or "apksigner gave no reason"
                 say(False, f"the signature does not verify: {detail}")
             else:
                 wrong = []
-                if report["signers"] != 1:
-                    wrong.append(f"{report['signers']} signers instead of one")
-                if not schemes.get("v2") or not schemes.get("v3"):
-                    wrong.append("schemes v2 and v3 are not both present")
+                for ident, name in ((V2, "v2"), (V3, "v3")):
+                    if ident not in signers:
+                        wrong.append(f"scheme {name} is missing")
+                    elif len(signers[ident]) != 1:
+                        wrong.append(f"scheme {name} has {len(signers[ident])} signers instead of one")
                 # The app needs Android 7.0, which reads v2, so the tool has not looked at
                 # v1 yet. The build file asks for v1 all the same, for installers that
                 # still read it, and every published release carries it.
                 older = apksigner_report(tool, path, as_for_api=21)
-                if not older["verifies"] or not older["schemes"].get("v1"):
+                if not signature_files or not older["verifies"]:
                     wrong.append("scheme v1, which app/build.gradle.kts asks for beside v2 and v3, is missing "
                                  "or does not verify" + (": " + older["errors"][0] if older["errors"] else ""))
-                say(not wrong, "; ".join(wrong) if wrong else
-                    f"signed by one signer, schemes v1, v2 and v3: {report['dn']}")
-                inside = sorted({digest for ident, value in blocks if ident in (V2, V3) for digest in certificates(value)})
-                if report["sha256"] is None or inside != [report["sha256"]]:
-                    say(False, "the signer's certificate could not be established: "
-                        + ("; ".join(report["errors"][:2]) or
-                           f"the tool reports {report['sha256']} and the signing block holds {', '.join(inside) or 'none'}"))
+                who = f": {report['dn']}" if report["dn"] else ""
+                say(not wrong, "; ".join(wrong) if wrong else f"signed by one signer, schemes v1, v2 and v3{who}")
+
+                inside = sorted({digest for found in signers.values() for digest in found})
+                if len(inside) != 1:
+                    say(False, "no certificate is in the signing block" if not inside else
+                        f"the signing block holds {len(inside)} different certificates, and a release has one")
+                elif report["certificates"] and report["certificates"] != inside:
+                    say(False, f"apksigner reports the certificate {', '.join(report['certificates'])}, "
+                               f"and the signing block holds {inside[0]}")
                 elif certificate is not None:
-                    same = report["sha256"] == certificate
+                    same = inside[0] == certificate
                     say(same, f"the certificate is the expected one: {certificate}" if same else
-                        f"the certificate is {report['sha256']}, not the expected {certificate}. "
+                        f"the certificate is {inside[0]}, not the expected {certificate}. "
                         "An update signed with another key cannot be installed over the app people have")
                 else:
-                    say(True, f"certificate {report['sha256']} (not compared with anything)")
+                    say(True, f"certificate {inside[0]} (not compared with anything)")
 
     extra = [ident for ident, _ in blocks if ident not in ALLOWED_BLOCKS]
     if blocks or not unsigned:

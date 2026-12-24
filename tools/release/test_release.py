@@ -109,9 +109,13 @@ def prefixed(data):
     return struct.pack("<I", len(data)) + data
 
 
-def signature(certificate):
-    signed = prefixed(b"") + prefixed(prefixed(certificate)) + prefixed(b"")
-    return prefixed(prefixed(prefixed(signed) + prefixed(b"") + prefixed(b"key")))
+def signature(*certificates):
+    """A v2 or v3 signature with one signer for each certificate given."""
+    signers = b""
+    for certificate in certificates:
+        signed = prefixed(b"") + prefixed(prefixed(certificate)) + prefixed(b"")
+        signers += prefixed(prefixed(signed) + prefixed(b"") + prefixed(b"key"))
+    return prefixed(signers)
 
 
 def archive(files):
@@ -201,38 +205,48 @@ class InspectTest(unittest.TestCase):
         path.write_bytes(data)
         return path
 
-    def apksigner(self, certificate, verifies=True, signers=1, v1="true", v3="true", name="Signer #1"):
-        """A stand-in that prints what the real tool prints for a good APK.
+    def apksigner(self, certificate, verifies=True, v1=True, name="Signer #1"):
+        """A stand-in for the real tool: its exit status, and a report in one of its wordings.
 
-        Like the real one, it only reports v1 when asked to verify as for an
-        Android older than the app needs.
+        With v1=False it refuses, as the real one does, once it is asked to
+        verify as for an Android that only reads v1.
         """
         path = Path(self.folder.name) / "apksigner"
         lines = [
-            "Verifies" if verifies else "DOES NOT VERIFY",
-            "Verified using v1 scheme (JAR signing): $V1",
+            "Verifies",
             "Verified using v2 scheme (APK Signature Scheme v2): true",
-            f"Verified using v3 scheme (APK Signature Scheme v3): {v3}",
-            f"Number of signers: {signers}",
+            "Number of signers: 1",
             f"{name} certificate DN: CN=AnoTerm, OU=AnoTerm, O=AnoTerm, L=Unknown, ST=Unknown, C=JP",
             f"{name} certificate SHA-256 digest: {certificate}",
             f"{name} certificate SHA-1 digest: 0123456789abcdef0123456789abcdef01234567",
             f"{name} key algorithm: RSA",
             f"{name} public key SHA-256 digest: " + "9" * 64,
         ]
-        asked = 'V1=false\ncase " $* " in *" --min-sdk-version 21 "*) V1=%s ;; esac\n' % v1
-        body = "#!/bin/sh\n" + asked + "cat <<REPORT\n" + "\n".join(lines) + "\nREPORT\n"
-        path.write_text(body + ("" if verifies else "echo 'ERROR: no signature' >&2\nexit 1\n"))
+        refuse = "echo DOES NOT VERIFY\necho 'ERROR: %s' >&2\nexit 1\n"
+        body = "#!/bin/sh\n"
+        if not verifies:
+            body += refuse % "no signature"
+        if not v1:
+            body += 'case " $* " in *" --min-sdk-version 21 "*)\n' + refuse % "Missing META-INF/MANIFEST.MF" + ";; esac\n"
+        path.write_text(body + "cat <<'REPORT'\n" + "\n".join(lines) + "\nREPORT\n")
         path.chmod(path.stat().st_mode | stat.S_IEXEC)
         return str(path)
 
     def failures(self, results):
         return [text for passed, text in results if not passed]
 
-    def signed(self, certificate=b"the project's certificate", extra=(), revision=COMMIT):
+    def signed(self, certificate=b"the project's certificate", extra=(), revision=COMMIT,
+               v1=True, v3=True, second=None):
+        """(an APK signed the way the releases are, the SHA-256 of its certificate)"""
         files = dict(FILES, **{apkcheck.VCS_INFO: vcs_info(revision)})
-        blocks = [(apkcheck.V2, signature(certificate)), (apkcheck.V3, signature(certificate)),
-                  (apkcheck.PADDING, b"\x00" * 16)] + list(extra)
+        if v1:
+            files.update({"META-INF/MANIFEST.MF": b"Manifest-Version: 1.0\n",
+                          "META-INF/CERT.SF": b"sf", "META-INF/CERT.RSA": b"rsa"})
+        certificates = [certificate] + ([second] if second else [])
+        blocks = [(apkcheck.V2, signature(*certificates))]
+        if v3:
+            blocks.append((apkcheck.V3, signature(*certificates)))
+        blocks += [(apkcheck.PADDING, b"\x00" * 16)] + list(extra)
         return self.apk(with_block(archive(files), blocks)), hashlib.sha256(certificate).hexdigest()
 
     def test_an_unsigned_build_passes_as_unsigned(self):
@@ -259,50 +273,80 @@ class InspectTest(unittest.TestCase):
         self.assertEqual(len(failed), 1)
         self.assertIn("the version name should be 0.22.1; the version code should be 38", failed[0])
 
-    def test_the_newer_tool_names_the_signer_differently(self):
+    def test_newer_tools_name_the_signer_differently(self):
         path, digest = self.signed()
-        tool = self.apksigner(digest, name="Signer (minSdkVersion=24, maxSdkVersion=2147483647)")
-        results = apkcheck.inspect(path, certificate=digest, apksigner=tool)
-        self.assertEqual(self.failures(results), [])
-        self.assertIn((True, f"the certificate is the expected one: {digest}"), results)
+        # "V3.0 Signer:" is what the build tools on GitHub's machines print (December 2026)
+        for name in ("V3.0 Signer:", "Signer (minSdkVersion=24, maxSdkVersion=2147483647)", "V2 Signer #1"):
+            results = apkcheck.inspect(path, certificate=digest, apksigner=self.apksigner(digest, name=name))
+            self.assertEqual(self.failures(results), [], name)
+            self.assertIn((True, f"the certificate is the expected one: {digest}"), results)
+            self.assertIn((True, "signed by one signer, schemes v1, v2 and v3: CN=AnoTerm, OU=AnoTerm, "
+                                 "O=AnoTerm, L=Unknown, ST=Unknown, C=JP"), results)
 
-    def test_a_report_that_cannot_be_read_passes_for_nothing(self):
+    def test_a_source_stamp_is_not_taken_for_the_signer(self):
         path, digest = self.signed()
-        failed = self.failures(apkcheck.inspect(path, certificate=digest, apksigner=self.apksigner(digest, name="Unterzeichner 1")))
-        self.assertEqual(len(failed), 1)
-        self.assertIn("the signer's certificate could not be established: 0 signer certificates were read "
-                      "from the tool's report: Unterzeichner 1 certificate DN", failed[0])
+        tool = Path(self.apksigner(digest))
+        stamp = "Source Stamp Signer certificate SHA-256 digest: " + "5" * 64
+        tool.write_text(tool.read_text().replace("\nREPORT\n", "\n" + stamp + "\nREPORT\n", 1))
+        self.assertEqual(self.failures(apkcheck.inspect(path, certificate=digest, apksigner=str(tool))), [])
+
+    def test_a_wording_of_the_report_that_is_not_known_does_not_matter(self):
+        # who signed is read from the APK; the tool is only asked whether it verifies
+        path, digest = self.signed()
+        results = apkcheck.inspect(path, certificate=digest, apksigner=self.apksigner(digest, name="Unterzeichner 1"))
+        self.assertEqual(self.failures(results), [])
+        self.assertIn((True, "signed by one signer, schemes v1, v2 and v3"), results)
+        self.assertIn((True, f"the certificate is the expected one: {digest}"), results)
 
     def test_another_key_is_refused(self):
         path, digest = self.signed(certificate=b"somebody else's")
         failed = self.failures(apkcheck.inspect(path, certificate=PINNED, apksigner=self.apksigner(digest)))
         self.assertEqual(len(failed), 1)
-        self.assertIn(f"not the expected {PINNED}", failed[0])
+        self.assertIn(f"the certificate is {digest}, not the expected {PINNED}", failed[0])
 
-    def test_the_certificate_inside_has_to_be_the_one_the_tool_reports(self):
-        path, _ = self.signed(certificate=b"somebody else's")
+    def test_the_tool_and_the_signing_block_have_to_name_the_same_certificate(self):
+        path, digest = self.signed(certificate=b"somebody else's")
         failed = self.failures(apkcheck.inspect(path, certificate=PINNED, apksigner=self.apksigner(PINNED)))
-        self.assertEqual(len(failed), 1)
-        self.assertIn("the signer's certificate could not be established", failed[0])
+        self.assertEqual(failed, [f"apksigner reports the certificate {PINNED}, and the signing block holds {digest}"])
 
     def test_a_signature_that_does_not_verify_is_refused(self):
         path, digest = self.signed()
         failed = self.failures(apkcheck.inspect(path, certificate=digest, apksigner=self.apksigner(digest, verifies=False)))
         self.assertEqual(failed, ["the signature does not verify: ERROR: no signature"])
 
-    def test_two_signers_or_a_missing_scheme_are_refused(self):
-        path, digest = self.signed()
-        for tool in (self.apksigner(digest, signers=2), self.apksigner(digest, v3="false")):
-            self.assertEqual(len(self.failures(apkcheck.inspect(path, certificate=digest, apksigner=tool))), 1)
+    def test_a_missing_scheme_is_refused(self):
+        path, digest = self.signed(v3=False)
+        failed = self.failures(apkcheck.inspect(path, certificate=digest, apksigner=self.apksigner(digest)))
+        self.assertEqual(failed, ["scheme v3 is missing"])
+
+    def test_two_signers_are_refused(self):
+        path, digest = self.signed(second=b"a second signer")
+        failed = self.failures(apkcheck.inspect(path, certificate=digest, apksigner=self.apksigner(digest)))
+        self.assertEqual(failed, [
+            "scheme v2 has 2 signers instead of one; scheme v3 has 2 signers instead of one",
+            "the signing block holds 2 different certificates, and a release has one",
+        ])
 
     def test_the_v1_signature_the_build_file_asks_for_has_to_be_there(self):
         path, digest = self.signed()
         passed = apkcheck.inspect(path, certificate=digest, apksigner=self.apksigner(digest))
         self.assertIn((True, "signed by one signer, schemes v1, v2 and v3: CN=AnoTerm, OU=AnoTerm, "
                              "O=AnoTerm, L=Unknown, ST=Unknown, C=JP"), passed)
-        failed = self.failures(apkcheck.inspect(path, certificate=digest, apksigner=self.apksigner(digest, v1="false")))
-        self.assertEqual(len(failed), 1)
-        self.assertIn("scheme v1, which app/build.gradle.kts asks for", failed[0])
+        without, digest = self.signed(v1=False)
+        for tool in (self.apksigner(digest, v1=False), self.apksigner(digest)):
+            failed = self.failures(apkcheck.inspect(without, certificate=digest, apksigner=tool))
+            self.assertEqual(len(failed), 1)
+            self.assertIn("scheme v1, which app/build.gradle.kts asks for", failed[0])
+        present, digest = self.signed()
+        failed = self.failures(apkcheck.inspect(present, certificate=digest, apksigner=self.apksigner(digest, v1=False)))
+        self.assertEqual(failed, ["scheme v1, which app/build.gradle.kts asks for beside v2 and v3, is missing or "
+                                  "does not verify: ERROR: Missing META-INF/MANIFEST.MF"])
+
+    def test_a_signing_block_that_cannot_be_read_is_refused(self):
+        files = dict(FILES, **{"META-INF/CERT.SF": b"sf"})
+        path = self.apk(with_block(archive(files), [(apkcheck.V2, b"\x05\x00\x00"), (apkcheck.V3, signature(b"c"))]))
+        failed = self.failures(apkcheck.inspect(path, apksigner=self.apksigner("0" * 64)))
+        self.assertEqual(failed, ["the signatures in the signing block cannot be read"])
 
     def test_the_dependency_list_for_google_is_refused(self):
         path, digest = self.signed(extra=[(0x504B4453, b"encrypted")])
