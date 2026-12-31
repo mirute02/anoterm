@@ -18,6 +18,7 @@ STORE_METADATA = "fastlane/metadata/android"
 
 HEADING = re.compile(r"^## (\d+\.\d+\.\d+) — (\d{4}-\d{2}-\d{2})\s*$", re.M)
 CERTIFICATE = re.compile(r"^SHA-256: ([0-9a-f]{64})\s*$", re.M)
+NO_DEPENDENCY_LIST = re.compile(r"\bdependenciesInfo\s*\{[^}]*\bincludeInApk\s*=\s*false\b")
 BOLD_LEAD = re.compile(r"^- \*\*(.+?)\*\*", re.S)
 
 
@@ -40,6 +41,15 @@ def version(root=ROOT):
             f"found {len(names)} and {len(codes)}"
         )
     return names[0], int(codes[0])
+
+
+def leaves_out_dependency_list(root=ROOT):
+    """Whether the build file keeps the build tools' list of dependencies out of the APK.
+
+    The releases up to 0.22.1 were built without that setting and carry the list.
+    """
+    code = re.sub(r"//[^\n]*", "", read(BUILD_FILE, root))
+    return bool(NO_DEPENDENCY_LIST.search(code))
 
 
 def changelog_sections(root=ROOT):

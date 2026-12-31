@@ -13,6 +13,8 @@ the build that made it:
   - its signing block holds signatures and padding and nothing else. The
     Android Gradle plugin would otherwise add a list of the app's dependencies
     there, encrypted so that only Google can read it
+    (a release made before the build file left that list out is checked
+    against its own source with --built-from, and the list is then only named)
   - it can be the update of the last release: the same certificate as that
     APK, and a higher version code (--updates, given the last release's APK)
   - the commit recorded in it is the commit being released
@@ -25,6 +27,9 @@ Usage:
     apkcheck.py APK --certificate project --updates anoterm-0.22.0.apk
     apkcheck.py APK --unsigned
     apkcheck.py APK --certificate <64 hex digits>     (a rehearsal's own key)
+    apkcheck.py APK --certificate project --built-from CHECKOUT --revision COMMIT
+                                    (a published release, against its own source)
+    apkcheck.py APK --compare OTHER.apk      (the files inside, signatures apart)
 
 Only the standard library is used. Verifying the signature needs `apksigner`,
 which is part of the Android SDK's build tools.
@@ -43,12 +48,13 @@ from pathlib import Path
 import project
 
 V2, V3, V3_1, PADDING = 0x7109871A, 0xF05368C0, 0x1B93AD61, 0x42726577
+DEPENDENCIES = 0x504B4453
 BLOCKS = {
     V2: "signature, scheme v2",
     V3: "signature, scheme v3",
     V3_1: "signature, scheme v3.1",
     PADDING: "padding",
-    0x504B4453: "the app's dependencies, encrypted for Google Play",
+    DEPENDENCIES: "the app's dependencies, encrypted for Google Play",
     0x2146444E: "Google Play's own metadata",
     0x6DFF800D: "source stamp",
     0x2B09189E: "source stamp",
@@ -313,6 +319,13 @@ def misplaced(path, archive):
 SIGNATURE_FILE = re.compile(r"META-INF/([^/]+\.(SF|RSA|DSA|EC)|MANIFEST\.MF)$")
 
 
+def entries(path):
+    """{name: SHA-256} of every file in the APK, the signature's own files apart."""
+    with zipfile.ZipFile(path) as archive:
+        return {name: hashlib.sha256(archive.read(name)).hexdigest()
+                for name in archive.namelist() if not SIGNATURE_FILE.match(name)}
+
+
 def contents(path):
     """One SHA-256 over every file in the APK, the signature's own files apart.
 
@@ -321,11 +334,25 @@ def contents(path):
     a build made elsewhere is compared with a published one.
     """
     total = hashlib.sha256()
-    with zipfile.ZipFile(path) as archive:
-        for name in sorted(archive.namelist()):
-            if not SIGNATURE_FILE.match(name):
-                total.update(name.encode("utf-8") + b"\0" + hashlib.sha256(archive.read(name)).digest())
+    for name, digest in sorted(entries(path).items()):
+        total.update(name.encode("utf-8") + b"\0" + bytes.fromhex(digest))
     return total.hexdigest()
+
+
+def compare(path, other, shown=12):
+    """(same, sentences): the files inside two APKs, their signatures apart."""
+    mine, theirs = entries(path), entries(other)
+    changed = sorted(name for name in mine.keys() & theirs.keys() if mine[name] != theirs[name])
+    found = []
+    for what, names in ((f"{len(changed)} of {len(mine)} files differ", changed),
+                        (f"only in {Path(path).name}", sorted(mine.keys() - theirs.keys())),
+                        (f"only in {Path(other).name}", sorted(theirs.keys() - mine.keys()))):
+        if names:
+            more = f", and {len(names) - shown} more" if len(names) > shown else ""
+            found.append(f"{what}: {', '.join(names[:shown])}{more}")
+    if found:
+        return False, found
+    return True, [f"the same {len(mine)} files with the same contents: SHA-256 {contents(path)}"]
 
 
 def describe(path):
@@ -379,8 +406,14 @@ def forbidden(archive, words):
 
 
 def inspect(path, unsigned=False, certificate=None, version_name=None, version_code=None,
-            revision=None, apksigner=None, forbid=(), package=project.PACKAGE, updates=None):
-    """[(passed, sentence)] for one APK. `updates` is the path of the last release's APK."""
+            revision=None, apksigner=None, forbid=(), package=project.PACKAGE, updates=None,
+            tolerate=()):
+    """[(passed, sentence)] for one APK.
+
+    `updates` is the path of the last release's APK. `tolerate` names what the
+    signing block may hold beside signatures, for a release whose own build
+    file did not leave it out.
+    """
     results = []
 
     def say(passed, text):
@@ -473,8 +506,15 @@ def inspect(path, unsigned=False, certificate=None, version_name=None, version_c
 
     extra = [ident for ident, _ in blocks if ident not in ALLOWED_BLOCKS]
     if blocks or not unsigned:
-        say(not extra, "the signing block holds signatures and padding only" if not extra else
-            "the signing block also holds: " + ", ".join(BLOCKS.get(i, f"an unknown entry 0x{i:08x}") for i in extra))
+        refused = [ident for ident in extra if ident not in tolerate]
+        named = ", ".join(BLOCKS.get(i, f"an unknown entry 0x{i:08x}") for i in refused or extra)
+        if refused:
+            say(False, "the signing block also holds: " + named)
+        elif extra:
+            say(True, f"(the signing block also holds {named}: the build file of this version "
+                      "did not leave that out)")
+        else:
+            say(True, "the signing block holds signatures and padding only")
 
     recorded = None
     if VCS_INFO in names:
@@ -509,7 +549,8 @@ def annotation(level, title, text):
     return f"::{level} title={title}::{text}"
 
 
-def report(path, results, out=sys.stdout):
+def report(path, results, out=None):
+    out = out or sys.stdout
     data = Path(path).read_bytes()
     lines = [f"{Path(path).name}: {len(data):,} bytes, SHA-256 {hashlib.sha256(data).hexdigest()}"]
     try:
@@ -535,10 +576,39 @@ def main(argv=None):
     parser.add_argument("--updates", metavar="LAST-RELEASE.apk",
                         help="the APK of the last release: this one must be signed with the same "
                              "certificate and have a higher version code")
+    parser.add_argument("--built-from", metavar="CHECKOUT",
+                        help="a folder with the build file of the commit the APK was built from: the "
+                             "version is read from it, and whether the dependency list is left out")
+    parser.add_argument("--compare", metavar="OTHER.apk",
+                        help="only compare the files inside with those of another APK, signatures apart")
     parser.add_argument("--apksigner", help="path of apksigner, if it is not found by itself")
     parser.add_argument("--forbid", action="append", default=[],
                         help="a word that must not occur inside (may be given more than once)")
     args = parser.parse_args(argv)
+
+    if args.compare:
+        try:
+            same, found = compare(args.apk, args.compare)
+        except (zipfile.BadZipFile, OSError) as error:
+            print(f"The two could not be compared: {error}", file=sys.stderr)
+            return 2
+        text = "\n".join([f"{Path(args.apk).name} and {Path(args.compare).name}, "
+                          "the files inside, signatures apart:"] + ["  " + line for line in found])
+        print(text)
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print(annotation("notice" if same else "warning", "Two APKs, compared", text))
+        return 0 if same else 1
+
+    name, code, tolerate = args.version_name, args.version_code, ()
+    if args.built_from:
+        try:
+            at_name, at_code = project.version(args.built_from)
+            if not project.leaves_out_dependency_list(args.built_from):
+                tolerate = (DEPENDENCIES,)
+        except (project.ProjectError, OSError) as error:
+            parser.error(f"--built-from {args.built_from}: {error}")
+        name = name or at_name
+        code = at_code if code is None else code
 
     certificate = args.certificate
     if certificate == "project":
@@ -551,8 +621,8 @@ def main(argv=None):
 
     results = inspect(
         args.apk, unsigned=args.unsigned, certificate=certificate,
-        version_name=args.version_name, version_code=args.version_code,
-        revision=args.revision, apksigner=args.apksigner, forbid=forbid, updates=args.updates,
+        version_name=name, version_code=code, revision=args.revision,
+        apksigner=args.apksigner, forbid=forbid, updates=args.updates, tolerate=tolerate,
     )
     return 0 if report(args.apk, results) else 1
 

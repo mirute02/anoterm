@@ -78,6 +78,25 @@ release is signed again with the run's throwaway key first; what is inside it
 stays what was published. It removes the app from the device before it starts:
 use an emulator, not a phone whose copy of the app holds anything.
 
+## After a release is published
+
+`.github/workflows/published.yml` runs when a release is published, however it
+was made, a release made by hand included. It also runs by hand for any
+release: Actions, Published release, Run workflow, and a tag such as `v0.22.1`.
+It only reads:
+
+- `published.sh` fetches the release's APK, the APK of the release before it,
+  and the build file of the commit the release is tagged on
+- `apkcheck.py` checks the APK against its own source (`--built-from`), the
+  project's certificate and the release before it
+- `ondevice.py` installs it on the emulators over the release before it and
+  starts it. Both APKs carry the project's signature, so this is the update as
+  people's phones will see it
+- the same commit is built again, and `apkcheck.py APK --compare BUILT.apk`
+  compares the files inside. A build is not promised to come out the same on
+  another machine, so a difference is a warning that names the files, and not
+  a failure
+
 ## What `apkcheck.py` looks at
 
 Everything is read from the APK itself:
@@ -89,7 +108,11 @@ Everything is read from the APK itself:
 - with `--updates LAST-RELEASE.apk`: the same certificate as that APK, and a
   higher version code, without which neither Android nor an app catalog takes
   it for an update
-- nothing in the signing block but signatures and padding
+- nothing in the signing block but signatures and padding. The build tools
+  would add a list of the app's dependencies there that only Google can read,
+  and `app/build.gradle.kts` leaves it out. The releases up to 0.22.1 were
+  built before that and carry it: given the source of such a release with
+  `--built-from`, the check names the list instead of refusing it
 - the commit recorded in the APK is the commit being released
 - what is stored uncompressed sits where Android wants it
 - no path below somebody's home directory inside. More words to refuse — a
@@ -97,7 +120,7 @@ Everything is read from the APK itself:
   `ANOTERM_RELEASE_FORBID`, separated by commas
 
 ```bash
-python3 tools/release/apkcheck.py anoterm-0.22.1.apk --certificate project
+python3 tools/release/apkcheck.py anoterm-X.Y.Z.apk --certificate project
 ```
 
 checks any APK against the project's certificate, a downloaded one included.

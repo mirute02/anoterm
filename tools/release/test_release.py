@@ -1,4 +1,5 @@
 """Tests for the release tools. Run: python3 -m unittest discover -s tools/release"""
+import contextlib
 import datetime
 import hashlib
 import io
@@ -92,6 +93,18 @@ class ProjectTest(unittest.TestCase):
         for readme in ("# AnoTerm\n", README + README):
             with self.assertRaises(project.ProjectError):
                 project.certificate(tree(self.folder.name, readme=readme))
+
+    def test_the_build_file_says_whether_the_dependency_list_is_left_out(self):
+        block = "android {\n  dependenciesInfo {\n    %s\n  }\n}\n"
+        self.assertFalse(project.leaves_out_dependency_list(tree(self.folder.name)))
+        for line, left_out in (("includeInApk = false", True), ("includeInApk = true", False),
+                               ("// includeInApk = false", False), ("includeInBundle = false", False)):
+            root = tree(self.folder.name, build=BUILD_FILE + block % line)
+            self.assertEqual(project.leaves_out_dependency_list(root), left_out, line)
+
+    def test_this_repository_leaves_the_dependency_list_out(self):
+        # apkcheck.py refuses a release that carries it, so the build file has to say so.
+        self.assertTrue(project.leaves_out_dependency_list())
 
     def test_the_title_takes_the_bold_lead_when_it_is_short(self):
         self.assertEqual(project.release_title("0.22.1", "- **直した。** 続き"), "0.22.1 — 直した")
@@ -408,6 +421,69 @@ class InspectTest(unittest.TestCase):
         path, digest = self.signed(extra=[(0x504B4453, b"encrypted")])
         failed = self.failures(apkcheck.inspect(path, certificate=digest, apksigner=self.apksigner(digest)))
         self.assertEqual(failed, ["the signing block also holds: the app's dependencies, encrypted for Google Play"])
+
+    def test_the_dependency_list_is_only_named_where_the_build_file_kept_it(self):
+        path, digest = self.signed(extra=[(apkcheck.DEPENDENCIES, b"encrypted")])
+        results = apkcheck.inspect(path, certificate=digest, apksigner=self.apksigner(digest),
+                                   tolerate=(apkcheck.DEPENDENCIES,))
+        self.assertEqual(self.failures(results), [])
+        self.assertIn((True, "(the signing block also holds the app's dependencies, encrypted for Google Play: "
+                             "the build file of this version did not leave that out)"), results)
+        path, digest = self.signed(extra=[(apkcheck.DEPENDENCIES, b"encrypted"), (0x2146444E, b"play")])
+        failed = self.failures(apkcheck.inspect(path, certificate=digest, apksigner=self.apksigner(digest),
+                                                tolerate=(apkcheck.DEPENDENCIES,)))
+        self.assertEqual(failed, ["the signing block also holds: Google Play's own metadata"])
+
+    def command(self, *arguments):
+        """(exit status, what was printed) of apkcheck.py with these arguments."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "false"}):
+            status = apkcheck.main([str(argument) for argument in arguments])
+        return status, out.getvalue()
+
+    def test_a_published_release_is_checked_against_its_own_source(self):
+        path, digest = self.signed(extra=[(apkcheck.DEPENDENCIES, b"encrypted")])
+        ask = [path, "--certificate", digest, "--apksigner", self.apksigner(digest), "--built-from"]
+        source = Path(self.folder.name) / "source"
+        kept = BUILD_FILE.replace("0.22.1", "0.22.0").replace("38", "37")
+        status, said = self.command(*ask, tree(source, build=kept))
+        self.assertEqual(status, 0, said)
+        self.assertIn("  ok    app.anoterm 0.22.0 (37), for Android 7.0 or later\n", said)
+        self.assertIn("  ok    (the signing block also holds the app's dependencies", said)
+
+        left_out = kept + "android {\n  dependenciesInfo {\n    includeInApk = false\n  }\n}\n"
+        status, said = self.command(*ask, tree(source, build=left_out))
+        self.assertEqual(status, 1)
+        self.assertIn("  FAIL  the signing block also holds: the app's dependencies", said)
+
+        status, said = self.command(*ask, tree(source))  # the source of another version
+        self.assertEqual(status, 1)
+        self.assertIn("the version name should be 0.22.1; the version code should be 38", said)
+
+    def test_two_builds_are_compared_file_by_file(self):
+        files = dict(FILES, **{apkcheck.VCS_INFO: vcs_info(COMMIT)})
+        folder = Path(self.folder.name)
+        published, rebuilt, other = folder / "published.apk", folder / "rebuilt.apk", folder / "other.apk"
+        v1 = {"META-INF/MANIFEST.MF": b"Manifest-Version: 1.0\n", "META-INF/CERT.SF": b"sf", "META-INF/CERT.RSA": b"rsa"}
+        published.write_bytes(with_block(archive(dict(files, **v1)), [(apkcheck.V2, signature(b"a key"))]))
+        rebuilt.write_bytes(archive(files))
+        self.assertEqual(apkcheck.compare(published, rebuilt), (True, [
+            f"the same 3 files with the same contents: SHA-256 {apkcheck.contents(rebuilt)}"]))
+        self.assertEqual(self.command(published, "--compare", rebuilt)[0], 0)
+
+        other.write_bytes(archive(dict(FILES, **{"classes.dex": b"dex\n035\x00other", "assets/new.txt": b""})))
+        self.assertEqual(apkcheck.compare(published, other), (False, [
+            "1 of 3 files differ: classes.dex",
+            "only in published.apk: META-INF/version-control-info.textproto",
+            "only in other.apk: assets/new.txt"]))
+        status, said = self.command(published, "--compare", other)
+        self.assertEqual(status, 1)
+        self.assertTrue(said.startswith("published.apk and other.apk, the files inside, signatures apart:\n"
+                                        "  1 of 3 files differ: classes.dex\n"), said)
+        many = dict(files, **{f"res/{n:02}.xml": b"x" for n in range(15)})
+        rebuilt.write_bytes(archive(many))
+        self.assertEqual(apkcheck.compare(published, rebuilt)[1], [
+            "only in rebuilt.apk: " + ", ".join(f"res/{n:02}.xml" for n in range(12)) + ", and 3 more"])
 
     def test_a_build_from_another_commit_is_refused(self):
         path, digest = self.signed(revision="97bff5f911273953e5eaf7466758edca83465dbf")

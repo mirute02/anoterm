@@ -1,0 +1,161 @@
+name: Published release
+
+# Looks at a release the way the people who download it get it:
+#
+#   - reads the APK back: version, signature, certificate, the commit it was
+#     built from, and that it can be the update of the release before it
+#   - installs it on emulators over the release before it, and starts it
+#   - builds the same commit again here and compares the files inside
+#
+# It runs when a release is published, however that release was made, and by
+# hand for any release: Actions, Published release, Run workflow.
+#
+# Nothing here holds the signing key and nothing is changed; every job only
+# reads. The APKs are the ones attached to the releases. When a job is red the
+# release is already out: docs/RELEASE_SIGNING.md says what can be done then.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release to look at, such as v0.22.1. Empty: the latest one."
+        type: string
+  push:
+    branches: ["claude/**"]
+    paths:
+      - ".github/workflows/published.yml"
+      - "tools/release/published.sh"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: published-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  read:
+    name: The published APK, read back
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.which.outputs.tag }}
+      commit: ${{ steps.which.outputs.commit }}
+      apk: ${{ steps.which.outputs.apk }}
+      before: ${{ steps.which.outputs.before }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Which release, and the one before it
+        id: which
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASKED: ${{ github.event.release.tag_name || inputs.tag }}
+        run: bash tools/release/published.sh apks at-tag
+      - name: Check it against its own source
+        env:
+          APK: ${{ steps.which.outputs.apk }}
+          BEFORE: ${{ steps.which.outputs.before }}
+          COMMIT: ${{ steps.which.outputs.commit }}
+        run: |
+          python3 tools/release/apkcheck.py "apks/this/$APK" --certificate project \
+            --built-from at-tag --revision "$COMMIT" ${BEFORE:+--updates "apks/before/$BEFORE"}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: published-apks
+          path: apks
+          if-no-files-found: error
+          retention-days: 1
+
+  device:
+    # The APK people download, over the APK they have. Both carry the project's
+    # real signature, so this is the update as their phones will see it.
+    name: On Android ${{ matrix.android }} (over the release before it, and started)
+    needs: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: 24, android: "7.0" } # the oldest Android the app runs on
+          - { api: 34, android: "14" }
+    env:
+      APK: ${{ needs.read.outputs.apk }}
+      BEFORE: ${{ needs.read.outputs.before }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: published-apks
+          path: apks
+      - name: What there is to try
+        run: |
+          find apks -type f -exec ls -l {} +
+          if [ -n "$BEFORE" ]; then echo "OVER=--over apks/before/$BEFORE" >> "$GITHUB_ENV"; fi
+      - name: Let the emulator use hardware virtualisation
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install it over the release before it and start it
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api }}
+          target: default
+          arch: x86_64
+          cores: 3
+          ram-size: 3072M
+          disable-animations: true
+          script: python3 tools/release/ondevice.py "apks/this/$APK" $OVER
+
+  rebuilt:
+    # Whether anybody can get the published files from the published source. A
+    # build is not promised to come out the same on every machine, so a
+    # difference is a warning that names the files, and not a failure.
+    name: Built again from the same commit, and compared
+    needs: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      APK: ${{ needs.read.outputs.apk }}
+      BUILT: source/app/build/outputs/apk/release/app-release-unsigned.apk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The source of the release
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.read.outputs.commit }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: published-apks
+          path: apks
+      # The same command, with the same flags, as tools/release/release.py.
+      - name: Build it, unsigned
+        working-directory: source
+        run: ./gradlew clean assembleRelease --no-build-cache --no-configuration-cache --no-daemon --stacktrace
+      - name: Compare the files inside
+        run: |
+          # 0: the same. 1: they differ, which the annotation says. Anything else stops the job.
+          python3 tools/release/apkcheck.py "apks/this/$APK" --compare "$BUILT" || [ "$?" -eq 1 ]
